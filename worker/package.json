@@ -1,0 +1,36 @@
+{
+  "name": "homeflix-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "dev:local": "wrangler dev -c wrangler.local.jsonc",
+    "deploy:local": "wrangler deploy -c wrangler.local.jsonc",
+    "typecheck": "tsc --noEmit",
+    "build:test": "esbuild src/index.ts --bundle --format=esm --platform=neutral --outfile=dist/index.mjs",
+    "db:migrate:local": "wrangler d1 execute homeflix-db --local --file=./schema.sql",
+    "db:migrate:remote": "wrangler d1 execute homeflix-db --remote --file=./schema.sql",
+    "test": "npm run build:test && node --test test/*.test.mjs"
+  },
+  "cloudflare": {
+    "bindings": {
+      "ADMIN_TOKEN": {
+        "description": "Required. Your private admin password/token (generate a strong random one with `openssl rand -hex 32` and save it for the Phone app's Setup tab). Never use a public default."
+      },
+      "TMDB_API_KEY": {
+        "description": "Optional. Free TMDB v3 API key for movie/series search & posters (https://www.themoviedb.org/settings/api). Leave blank if you prefer entering metadata manually."
+      }
+    }
+  },
+  "dependencies": {
+    "aws4fetch": "^1.0.20"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260101.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.3",
+    "wrangler": "^4.0.0"
+  }
+}

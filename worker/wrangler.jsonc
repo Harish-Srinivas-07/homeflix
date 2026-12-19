@@ -1,0 +1,38 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "homeflix-worker",
+	"main": "src/index.ts",
+	"compatibility_date": "2025-12-01",
+	"observability": {
+		"enabled": true
+	},
+	"vars": {
+		"R2_BUCKET_NAME": "homeflix-media",
+		"PLAYBACK_URL_TTL_SECONDS": "21600",
+		"PAIR_CODE_TTL_SECONDS": "600",
+		"UPLOAD_PART_SIZE_BYTES": "16777216",
+		"UPLOAD_PARALLEL": "3"
+	},
+	"triggers": {
+		"crons": ["* * * * *"]
+	},
+	"r2_buckets": [
+		{
+			"binding": "MEDIA_BUCKET",
+			"bucket_name": "homeflix-media"
+		}
+	],
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "homeflix-db",
+			"database_id": "REPLACE_WITH_D1_DATABASE_ID"
+		}
+	],
+	"kv_namespaces": [
+		{
+			"binding": "PAIR_KV",
+			"id": "REPLACE_WITH_KV_NAMESPACE_ID"
+		}
+	]
+}
