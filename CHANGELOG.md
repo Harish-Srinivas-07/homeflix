@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.11
+- **Mobile:** Enabled the `8 x 4 MiB` parallel Worker `/stream` proxy by default for Phone builds as well as TV (overridable via `--dart-define=USE_PARALLEL_PROXY=false`).
+- **CI:** Added `paths-ignore` for worker/docs/README, concurrency group, 45-minute timeout, `env: DEFINES` hardening, and `vars.WORKER_BASE_URL` support.
+
 ## 1.0.10
 - **TV:** parallel range streaming via Worker `/stream` (`8 x 4 MiB` chunks) fixes buffering on slow single-connection routes.
 

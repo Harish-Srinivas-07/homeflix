@@ -92,12 +92,12 @@ abstract final class AppConfig {
   /// append-only `cache-on-disk=yes` mode on TV (4 GB).
   static const int playerMinFreeDiskCacheBytes = 4 * 1024 * 1024 * 1024;
 
-  /// Optional local parallel-range loopback proxy for R2 / Worker `/stream`.
-  /// Defaults to `false` so phone builds and CI stay unchanged; `main_tv.dart`
-  /// enables it (overridable via `--dart-define=USE_PARALLEL_PROXY=false`).
+  /// Local parallel-range loopback proxy for Worker `/stream`.
+  /// Enabled by default for both Phone and TV (overridable via
+  /// `--dart-define=USE_PARALLEL_PROXY=false`).
   static const bool useParallelProxy = bool.fromEnvironment(
     'USE_PARALLEL_PROXY',
-    defaultValue: false,
+    defaultValue: true,
   );
 
   /// Concurrent 4 MiB Range chunks kept in flight by [R2ParallelProxy]
