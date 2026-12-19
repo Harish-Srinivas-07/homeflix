@@ -27,8 +27,9 @@ export function errorResponse(err: unknown): Response {
       err.status,
     );
   }
-  const message = err instanceof Error ? err.message : 'Internal server error';
-  return jsonResponse({ error: message, code: 'internal_error' }, 500);
+  const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  console.error('[homeflix-worker] unhandled error:', detail);
+  return jsonResponse({ error: 'Internal server error', code: 'internal_error' }, 500);
 }
 
 export async function parseJsonBody<T>(request: Request): Promise<T> {

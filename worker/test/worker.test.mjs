@@ -92,6 +92,23 @@ function createMockR2() {
     async delete(key) {
       objects.delete(key);
     },
+    async head(key) {
+      const bytes = objects.get(key);
+      if (!bytes) return null;
+      return { size: bytes.byteLength, httpEtag: '"mock"', httpMetadata: {} };
+    },
+    async get(key, opts) {
+      const bytes = objects.get(key);
+      if (!bytes) return null;
+      if (opts?.range) {
+        const slice = bytes.slice(
+          opts.range.offset,
+          opts.range.offset + opts.range.length,
+        );
+        return { body: slice, size: bytes.byteLength, httpMetadata: {} };
+      }
+      return { body: bytes, size: bytes.byteLength, httpMetadata: {} };
+    },
     async createMultipartUpload(key) {
       const uploadId = `up-${Math.random().toString(36).slice(2)}`;
       const parts = new Map();
@@ -1335,4 +1352,183 @@ test('GET /items/:id/play?mode=stream forces signed Worker /stream even when R2 
   assert.equal(streamUrl.pathname, '/stream');
   const exp = Number(streamUrl.searchParams.get('exp'));
   assert.ok(exp - Math.floor(Date.now() / 1000) >= 21500);
+});
+
+test('Worker hardening: SSRF protection, redirect re-validation, STREAM_SIGNING_SECRET, backslash key rejection, generic 500, and /pair/start rate limit', async () => {
+  const env = createTestEnv();
+  const ctx = createCtx();
+  const origFetch = globalThis.fetch;
+
+  const adminPost = (path, body) =>
+    worker.fetch(
+      new Request(`https://worker.test${path}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${env.ADMIN_TOKEN}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      }),
+      env,
+      ctx,
+    );
+
+  // 1. SSRF URL rejections
+  const blockedUrls = [
+    'http://user:pass@cdn.example.com/v.mp4',
+    'http://localhost/v.mp4',
+    'http://mybox.local/v.mp4',
+    'http://metadata.google.internal/computeMetadata/v1/',
+    'http://127.0.0.1/v.mp4',
+    'http://2130706433/v.mp4', // decimal 127.0.0.1
+    'http://0x7f000001/v.mp4', // hex 127.0.0.1
+    'http://0177.0.0.1/v.mp4', // octal 127.0.0.1
+    'http://10.0.0.5/v.mp4',
+    'http://172.16.0.1/v.mp4',
+    'http://192.168.1.10/v.mp4',
+    'http://100.64.0.1/v.mp4', // CGNAT
+    'http://169.254.169.254/latest/meta-data/', // metadata
+    'http://[::1]/v.mp4',
+    'http://[::ffff:127.0.0.1]/v.mp4',
+    'http://[::ffff:169.254.169.254]/v.mp4',
+    'http://[fc00::1]/v.mp4',
+    'http://[fe80::1]/v.mp4',
+    'ftp://cdn.example.com/v.mp4',
+  ];
+  for (const bad of blockedUrls) {
+    const res = await adminPost('/admin/check-link', { source_url: bad });
+    assert.equal(res.status, 400, `Expected 400 for ${bad}, got ${res.status}`);
+  }
+
+  // 2. Redirect to private IP blocked; valid signed URL redirect chain succeeds
+  try {
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.startsWith('https://redir-bad.example.com/')) {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: 'http://169.254.169.254/secret' },
+        });
+      }
+      if (u.startsWith('https://signed-start.example.com/')) {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: 'https://cdn-edge.example.com/movie.mkv?sig=abc&e=999' },
+        });
+      }
+      if (u.startsWith('https://cdn-edge.example.com/')) {
+        return new Response(new Uint8Array(16), {
+          status: 206,
+          headers: {
+            'Content-Range': 'bytes 0-15/1024',
+            'Content-Type': 'video/x-matroska',
+          },
+        });
+      }
+      throw new Error(`unexpected fetch: ${u}`);
+    };
+
+    const badRedir = await adminPost('/admin/check-link', {
+      source_url: 'https://redir-bad.example.com/file.mkv',
+    });
+    assert.equal(badRedir.status, 400);
+
+    const goodRedir = await adminPost('/admin/check-link', {
+      source_url: 'https://signed-start.example.com/dl?token=xyz',
+    });
+    assert.equal(goodRedir.status, 200);
+    const body = await goodRedir.json();
+    assert.equal(body.reachable, true);
+    assert.equal(body.accept_ranges, true);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 3. STREAM_SIGNING_SECRET domain separation + backslash/control-char key rejection
+  await env.MEDIA_BUCKET.put('movies/sec.mp4', new TextEncoder().encode('ok'));
+  await env.DB.prepare(
+    "INSERT INTO items (id, kind, title, r2_key, status) VALUES ('s1', 'movie', 'Sec', 'movies/sec.mp4', 'ready')",
+  ).run();
+  const rSelf = await adminPost('/admin/devices/self', { name: 'Dev' });
+  const { device_token: devToken } = await rSelf.json();
+  const adminSigned = await (
+    await worker.fetch(
+      new Request('https://worker.test/items/s1/play?mode=stream', {
+        headers: { Authorization: `Bearer ${devToken}` },
+      }),
+      env,
+      ctx,
+    )
+  ).json();
+
+  const sepEnv = { ...env, STREAM_SIGNING_SECRET: 'separate-stream-secret-xyz' };
+  // Token signed with ADMIN_TOKEN must fail once STREAM_SIGNING_SECRET is set.
+  assert.equal(
+    (await worker.fetch(new Request(adminSigned.url), sepEnv, ctx)).status,
+    403,
+  );
+  // Fresh token signed with STREAM_SIGNING_SECRET succeeds.
+  const sepSigned = await (
+    await worker.fetch(
+      new Request('https://worker.test/items/s1/play?mode=stream', {
+        headers: { Authorization: `Bearer ${devToken}` },
+      }),
+      sepEnv,
+      ctx,
+    )
+  ).json();
+  assert.equal(
+    (await worker.fetch(new Request(sepSigned.url), sepEnv, ctx)).status,
+    200,
+  );
+  // Backslash and control char keys rejected.
+  const bs = new URL(sepSigned.url);
+  bs.searchParams.set('key', 'movies\\sec.mp4');
+  assert.equal((await worker.fetch(new Request(bs.toString()), sepEnv, ctx)).status, 403);
+  const ctrl = new URL(sepSigned.url);
+  ctrl.searchParams.set('key', 'movies/sec\x00.mp4');
+  assert.equal((await worker.fetch(new Request(ctrl.toString()), sepEnv, ctx)).status, 403);
+
+  // 4. Generic 500 error hides internal exception details
+  const brokenEnv = {
+    ...env,
+    DB: {
+      prepare() {
+        throw new Error('D1_SECRET_INTERNAL_TABLE_LEAK');
+      },
+    },
+  };
+  const errRes = await worker.fetch(
+    new Request('https://worker.test/items', {
+      headers: { Authorization: `Bearer ${devToken}` },
+    }),
+    brokenEnv,
+    ctx,
+  );
+  assert.equal(errRes.status, 500);
+  const errBody = await errRes.json();
+  assert.equal(errBody.error, 'Internal server error');
+  assert.ok(!JSON.stringify(errBody).includes('D1_SECRET_INTERNAL_TABLE_LEAK'));
+
+  // 5. /pair/start rate limiting (KV fallback: max 5/min per IP)
+  for (let i = 0; i < 5; i++) {
+    const r = await worker.fetch(
+      new Request('https://worker.test/pair/start', {
+        method: 'POST',
+        headers: { 'CF-Connecting-IP': '203.0.113.9' },
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(r.status, 200);
+  }
+  const limited = await worker.fetch(
+    new Request('https://worker.test/pair/start', {
+      method: 'POST',
+      headers: { 'CF-Connecting-IP': '203.0.113.9' },
+    }),
+    env,
+    ctx,
+  );
+  assert.equal(limited.status, 429);
 });

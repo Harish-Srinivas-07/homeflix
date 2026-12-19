@@ -37,13 +37,35 @@ function timingSafeEqualHex(a: string, b: string): boolean {
   return diff === 0;
 }
 
+export function isSafeStreamKey(key: string): boolean {
+  if (!key || key.length > 1024) return false;
+  if (key.includes('..') || key.includes('\\')) return false;
+  // Reject ASCII control characters (0x00-0x1F, 0x7F).
+  for (let i = 0; i < key.length; i++) {
+    const code = key.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return false;
+  }
+  return true;
+}
+
+function getStreamSigningSecret(env: Env): { secret: string; domain: string } | null {
+  if (isConfiguredValue(env.STREAM_SIGNING_SECRET)) {
+    return { secret: env.STREAM_SIGNING_SECRET.trim(), domain: 'stream' };
+  }
+  if (isConfiguredValue(env.ADMIN_TOKEN)) {
+    return { secret: env.ADMIN_TOKEN.trim(), domain: 'admin' };
+  }
+  return null;
+}
+
 async function computeStreamSignature(
-  adminToken: string,
+  signingSecret: string,
+  domain: string,
   key: string,
   expUnixS: number,
 ): Promise<string> {
   const encoder = new TextEncoder();
-  const keyData = encoder.encode(`homeflix-stream-v1:${adminToken}`);
+  const keyData = encoder.encode(`homeflix-stream-v1:${domain}:${signingSecret}`);
   const cryptoKey = await crypto.subtle.importKey(
     'raw',
     keyData,
@@ -67,13 +89,19 @@ export async function verifyStreamSignature(
   expRaw: string,
   sig: string,
 ): Promise<boolean> {
-  if (!isConfiguredValue(env.ADMIN_TOKEN)) return false;
-  if (!key || !expRaw || !sig) return false;
+  const signing = getStreamSigningSecret(env);
+  if (!signing) return false;
+  if (!isSafeStreamKey(key) || !expRaw || !sig) return false;
   const expUnixS = Number.parseInt(expRaw, 10);
   if (!Number.isFinite(expUnixS) || String(expUnixS) !== expRaw) return false;
   const nowUnixS = Math.floor(Date.now() / 1000);
   if (expUnixS < nowUnixS) return false;
-  const expected = await computeStreamSignature(env.ADMIN_TOKEN, key, expUnixS);
+  const expected = await computeStreamSignature(
+    signing.secret,
+    signing.domain,
+    key,
+    expUnixS,
+  );
   return timingSafeEqualHex(expected, sig.toLowerCase());
 }
 
@@ -97,18 +125,23 @@ export async function createSignedWorkerStreamUrl(
   expiresSeconds = 21600,
   workerOrigin?: string,
 ): Promise<{ url: string; expiresAt: string }> {
-  if (!isConfiguredValue(env.ADMIN_TOKEN) || !workerOrigin) {
+  const signing = getStreamSigningSecret(env);
+  if (!signing || !workerOrigin) {
     throw new HttpError(
       500,
-      'Configure ADMIN_TOKEN (for Worker streaming)',
+      'Configure STREAM_SIGNING_SECRET or ADMIN_TOKEN (for Worker streaming)',
       'misconfigured',
     );
   }
-  const expiresAt = new Date(Date.now() + expiresSeconds * 1000).toISOString();
   const normalizedKey = key.replace(/^\/+/, '');
+  if (!isSafeStreamKey(normalizedKey)) {
+    throw new HttpError(400, 'Invalid media object key', 'invalid_key');
+  }
+  const expiresAt = new Date(Date.now() + expiresSeconds * 1000).toISOString();
   const expUnixS = Math.floor(Date.now() / 1000) + expiresSeconds;
   const sig = await computeStreamSignature(
-    env.ADMIN_TOKEN,
+    signing.secret,
+    signing.domain,
     normalizedKey,
     expUnixS,
   );
@@ -146,7 +179,7 @@ export async function createPresignedR2GetUrl(
     return { url: signedRequest.url, expiresAt };
   }
 
-  if (isConfiguredValue(env.ADMIN_TOKEN) && workerOrigin) {
+  if (getStreamSigningSecret(env) && workerOrigin) {
     return createSignedWorkerStreamUrl(env, key, expiresSeconds, workerOrigin);
   }
 

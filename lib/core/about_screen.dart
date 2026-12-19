@@ -14,8 +14,9 @@ class AboutScreen extends StatefulWidget {
 
   final bool isTv;
 
-  static const String repoSlug = 'Harish-Srinivas-07/homeflix';
-  static const String repoUrl = 'https://github.com/$repoSlug';
+  static String get repoSlug => AppConfig.updateRepo.trim();
+  static String get repoUrl =>
+      repoSlug.isNotEmpty ? 'https://github.com/$repoSlug' : '';
   static const String authorName = 'Harish Srinivas';
   static const String authorGithub = 'https://github.com/Harish-Srinivas-07';
   static const String authorPortfolio = 'https://harishsrinivas.netlify.app';
@@ -164,13 +165,14 @@ class _AboutScreenState extends State<AboutScreen> {
           title: 'Repository',
           isTv: tv,
           rows: [
-            _DetailRow(
-              icon: LucideIcons.gitBranch,
-              label: 'GitHub',
-              value: AboutScreen.repoUrl,
-              isTv: tv,
-              onTap: () => _copy('Repository URL', AboutScreen.repoUrl),
-            ),
+            if (AboutScreen.repoUrl.isNotEmpty)
+              _DetailRow(
+                icon: LucideIcons.gitBranch,
+                label: 'GitHub',
+                value: AboutScreen.repoUrl,
+                isTv: tv,
+                onTap: () => _copy('Repository URL', AboutScreen.repoUrl),
+              ),
             _DetailRow(
               icon: LucideIcons.scale,
               label: 'License',

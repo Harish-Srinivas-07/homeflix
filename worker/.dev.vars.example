@@ -7,6 +7,9 @@ ADMIN_TOKEN=
 # Optional (skip to enter titles/posters manually):
 TMDB_API_KEY=
 
+# Optional (separate HMAC secret for /stream links; defaults to ADMIN_TOKEN):
+# STREAM_SIGNING_SECRET=
+
 # Optional advanced mode (direct presigned R2 URLs instead of Worker /stream proxy):
 # R2_ACCESS_KEY_ID=
 # R2_SECRET_ACCESS_KEY=

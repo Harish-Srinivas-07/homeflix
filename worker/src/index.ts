@@ -4,6 +4,7 @@ import {
   R2_URI_PREFIX,
   createPresignedR2GetUrl,
   createSignedWorkerStreamUrl,
+  isSafeStreamKey,
   resolvePosterOrBackdropUrl,
   verifyStreamSignature,
 } from './r2_sign';
@@ -87,7 +88,7 @@ async function handleSignedStream(
   const exp = url.searchParams.get('exp') ?? '';
   const sig = url.searchParams.get('sig') ?? '';
 
-  if (!key || key.includes('..') || !(await verifyStreamSignature(env, key, exp, sig))) {
+  if (!isSafeStreamKey(key) || !(await verifyStreamSignature(env, key, exp, sig))) {
     throw new HttpError(403, 'Invalid or expired stream link', 'stream_forbidden');
   }
 
@@ -212,6 +213,23 @@ async function handleRoute(
   // Unauthenticated TV Pairing Flow (KV-backed, admin approval required)
   // ---------------------------------------------------------------------------
   if (method === 'POST' && path === '/pair/start') {
+    const clientIp = request.headers.get('CF-Connecting-IP')?.trim() || 'unknown';
+    if (env.PAIR_RATE_LIMITER) {
+      const { success } = await env.PAIR_RATE_LIMITER.limit({ key: clientIp });
+      if (!success) {
+        throw new HttpError(429, 'Too many pairing requests; try again shortly', 'rate_limited');
+      }
+    } else {
+      // KV fallback cap (best-effort): max 5 pairing codes per IP per minute.
+      const minuteBucket = Math.floor(Date.now() / 60_000);
+      const rlKey = `pair:rl:${clientIp}:${minuteBucket}`;
+      const current = Number.parseInt((await env.PAIR_KV.get(rlKey)) ?? '0', 10) || 0;
+      if (current >= 5) {
+        throw new HttpError(429, 'Too many pairing requests; try again shortly', 'rate_limited');
+      }
+      await env.PAIR_KV.put(rlKey, String(current + 1), { expirationTtl: 120 });
+    }
+
     const pollId = crypto.randomUUID();
     const code = generateSixDigitCode();
     const record: PairingKvRecord = {
