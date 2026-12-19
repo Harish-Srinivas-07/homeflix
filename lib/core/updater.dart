@@ -3,15 +3,18 @@ import 'dart:io';
 
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
-import 'package:ota_update/ota_update.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+
+import 'theme.dart';
 
 class Updater {
   static const _api =
       'https://api.github.com/repos/Harish-Srinivas-07/homeflix/releases/latest';
   static const _changelogUrl =
       'https://raw.githubusercontent.com/Harish-Srinivas-07/homeflix/master/CHANGELOG.md';
+  static const _channel = MethodChannel('com.harish.homeflix/updater');
   static bool _ran = false;
 
   static List<int> _parseVersion(String s) => s
@@ -331,6 +334,23 @@ class Updater {
     }
   }
 
+  /// Formats downloaded byte progress as `(ratio, label)` using `totalBytes`
+  /// (with GitHub API `apk['size']` as fallback when `Content-Length` is absent).
+  @visibleForTesting
+  static ({double? ratio, String detail}) formatDownloadProgress(
+    int received,
+    int total,
+  ) {
+    final recMb = (received / (1024 * 1024)).toStringAsFixed(1);
+    if (total > 0) {
+      final ratio = (received / total).clamp(0.0, 1.0);
+      final totMb = (total / (1024 * 1024)).toStringAsFixed(1);
+      final pct = (ratio * 100).round();
+      return (ratio: ratio, detail: '$pct%  ·  $recMb / $totMb MB');
+    }
+    return (ratio: null, detail: '$recMb MB downloaded');
+  }
+
   static Future<void> _install(
     BuildContext context,
     String tag,
@@ -339,8 +359,10 @@ class Updater {
     final nav = Navigator.of(context, rootNavigator: true);
     final messenger = ScaffoldMessenger.maybeOf(context);
     final progress = ValueNotifier<double?>(null);
-    final status = ValueNotifier<String>('Downloading $tag...');
+    final status = ValueNotifier<String>('Starting download for $tag...');
+    final detail = ValueNotifier<String>('');
     var closed = false;
+    var cancelled = false;
 
     void close() {
       if (!closed) {
@@ -356,21 +378,54 @@ class Updater {
         canPop: false,
         child: AlertDialog(
           title: const Text('Updating Homeflix'),
-          content: ValueListenableBuilder<String>(
-            valueListenable: status,
-            builder: (_, s, _) => ValueListenableBuilder<double?>(
-              valueListenable: progress,
-              builder: (_, p, _) => Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(s),
-                  const SizedBox(height: 12),
-                  LinearProgressIndicator(value: p),
-                ],
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 260),
+            child: ValueListenableBuilder<String>(
+              valueListenable: status,
+              builder: (_, s, _) => ValueListenableBuilder<String>(
+                valueListenable: detail,
+                builder: (_, d, _) => ValueListenableBuilder<double?>(
+                  valueListenable: progress,
+                  builder: (_, p, _) => Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(s),
+                      const SizedBox(height: 12),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          value: p,
+                          minHeight: 8,
+                          color: HomeflixColors.accent,
+                          backgroundColor: HomeflixColors.emptyTrack,
+                        ),
+                      ),
+                      if (d.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          d,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: HomeflixColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                cancelled = true;
+                close();
+              },
+              child: const Text('Cancel'),
+            ),
+          ],
         ),
       ),
     );
@@ -379,37 +434,87 @@ class Updater {
     final digest = rawDigest != null && rawDigest.startsWith('sha256:')
         ? rawDigest.substring('sha256:'.length).toLowerCase()
         : null;
+    final apiSize = apk['size'] is int ? apk['size'] as int : 0;
 
+    final client = http.Client();
+    IOSink? sink;
+    File? apkFile;
     String? errorMsg;
+
     try {
-      await for (final e in OtaUpdate().execute(
-        apk['browser_download_url'] as String,
-        destinationFilename: 'homeflix-update.apk',
-        sha256checksum: digest,
-      )) {
-        if (e.status == OtaStatus.DOWNLOADING) {
-          final pct = double.tryParse(e.value ?? '');
-          if (pct != null) {
-            progress.value = (pct / 100).clamp(0.0, 1.0);
-            status.value = 'Downloading $tag (${pct.toStringAsFixed(0)}%)';
-          }
-        } else if (e.status == OtaStatus.INSTALLING) {
-          close();
-          break;
-        } else {
-          errorMsg = e.value?.isNotEmpty == true
-              ? e.value
-              : 'Update failed (${e.status.name}).';
-          close();
-          break;
+      final updateDir = await _channel.invokeMethod<String>('getUpdateDir');
+      if (updateDir == null || updateDir.isEmpty) {
+        throw StateError('Update storage directory unavailable.');
+      }
+      apkFile = File('$updateDir/homeflix-update.apk');
+      if (await apkFile.exists()) {
+        await apkFile.delete();
+      }
+
+      final request = http.Request(
+        'GET',
+        Uri.parse(apk['browser_download_url'] as String),
+      );
+      final response = await client.send(request);
+      if (response.statusCode != 200) {
+        throw HttpException('Download failed (HTTP ${response.statusCode}).');
+      }
+
+      final headerLen = response.contentLength ?? 0;
+      final total = headerLen > 0 ? headerLen : apiSize;
+      var received = 0;
+      var lastEmit = DateTime.fromMillisecondsSinceEpoch(0);
+
+      sink = apkFile.openWrite();
+      status.value = 'Downloading $tag...';
+      final initial = formatDownloadProgress(0, total);
+      progress.value = initial.ratio;
+      detail.value = initial.detail;
+
+      await for (final chunk in response.stream) {
+        if (cancelled) break;
+        sink.add(chunk);
+        received += chunk.length;
+        final now = DateTime.now();
+        if (now.difference(lastEmit).inMilliseconds >= 80 ||
+            (total > 0 && received >= total)) {
+          lastEmit = now;
+          final fmt = formatDownloadProgress(received, total);
+          progress.value = fmt.ratio;
+          detail.value = fmt.detail;
         }
       }
+
+      await sink.flush();
+      await sink.close();
+      sink = null;
+
+      if (cancelled) {
+        if (await apkFile.exists()) await apkFile.delete();
+        return;
+      }
+
+      final doneFmt = formatDownloadProgress(received, total > 0 ? total : received);
+      progress.value = 1.0;
+      status.value = 'Verifying & opening installer...';
+      detail.value = doneFmt.detail;
+
+      await _channel.invokeMethod<bool>('installApk', {
+        'path': apkFile.path,
+        'sha256': digest,
+      });
+      close();
+    } on PlatformException catch (e) {
+      errorMsg = e.message ?? 'Update failed (${e.code}).';
     } catch (e) {
-      errorMsg = 'Update failed: $e';
+      if (!cancelled) errorMsg = 'Update failed: $e';
     } finally {
+      await sink?.close();
+      client.close();
       close();
       progress.dispose();
       status.dispose();
+      detail.dispose();
     }
 
     if (errorMsg != null) {

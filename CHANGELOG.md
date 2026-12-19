@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.5
+- **Updater Progress Bar:** Replaced `ota_update` downloader with streamed HTTP download using GitHub asset size as fallback so the progress bar shows real `%` and `MB` downloaded with a `Cancel` button.
+- **Native Installer:** Added native SHA-256 verification and Android installer launch via `com.harish.homeflix/updater` in `MainActivity.kt`.
+
 ## 1.0.4
 - **Edit Metadata:** Upgraded library Edit to a bottom sheet with TMDB title & IMDb ID search, poster upload, and Kind/Season/Episode editing.
 - **Revoked Devices:** Long-press any revoked device in Paired Devices to delete it permanently.

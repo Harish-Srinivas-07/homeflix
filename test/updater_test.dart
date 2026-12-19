@@ -92,4 +92,14 @@ https://github.com/Harish-Srinivas-07/homeflix/compare/v1.0.2...v1.0.3
     expect(parsed[1], (kind: 'bullet', text: '**Player:** Smooth subtitles'));
     expect(parsed[2], (kind: 'bullet', text: 'Added `CHANGELOG.md` support'));
   });
+
+  test('Updater.formatDownloadProgress computes ratio and MB labels', () {
+    final half = Updater.formatDownloadProgress(20 * 1024 * 1024, 40 * 1024 * 1024);
+    expect(half.ratio, closeTo(0.5, 0.001));
+    expect(half.detail, '50%  ·  20.0 / 40.0 MB');
+
+    final unknown = Updater.formatDownloadProgress(5 * 1024 * 1024, 0);
+    expect(unknown.ratio, isNull);
+    expect(unknown.detail, '5.0 MB downloaded');
+  });
 }
