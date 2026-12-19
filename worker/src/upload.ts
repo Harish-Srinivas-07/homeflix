@@ -13,10 +13,126 @@ const DEFAULT_MAX_STEP_DURATION_MS = 15_000;
 const MAX_NON_RANGE_BYTES = 150 * 1024 * 1024; // 150 MiB
 const LEASE_TTL_SECONDS = 45;
 const MAX_PART_RETRIES = 3;
+const MAX_REDIRECT_HOPS = 5;
 
 export interface StepUploadOptions {
   maxParts?: number;
   maxDurationMs?: number;
+}
+
+function isDisallowedIpv4Uint32(ip: number): boolean {
+  const a = (ip >>> 24) & 0xff;
+  const b = (ip >>> 16) & 0xff;
+  if (a === 0 || a === 10 || a === 127) return true; // 0.0.0.0/8, 10/8, 127/8
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+  if (a === 169 && b === 254) return true; // Link-local & metadata 169.254.0.0/16
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16
+  if (a >= 224) return true; // Multicast & reserved
+  return false;
+}
+
+function parseIpv4Part(part: string): number | null {
+  if (/^0x[0-9a-f]+$/i.test(part)) return Number.parseInt(part, 16);
+  if (/^0[0-7]+$/.test(part)) return Number.parseInt(part, 8);
+  if (/^\d+$/.test(part)) return Number.parseInt(part, 10);
+  return null;
+}
+
+function parseIpv4Loose(host: string): number | null {
+  const parts = host.split('.');
+  if (parts.length < 1 || parts.length > 4) return null;
+  const nums: number[] = [];
+  for (const p of parts) {
+    const n = parseIpv4Part(p);
+    if (n === null || !Number.isFinite(n) || n < 0) return null;
+    nums.push(n);
+  }
+  if (nums.length === 1) return nums[0] <= 0xffffffff ? nums[0] >>> 0 : null;
+  if (nums.length === 2) {
+    if (nums[0] > 0xff || nums[1] > 0xffffff) return null;
+    return (((nums[0] << 24) | nums[1]) >>> 0);
+  }
+  if (nums.length === 3) {
+    if (nums[0] > 0xff || nums[1] > 0xff || nums[2] > 0xffff) return null;
+    return (((nums[0] << 24) | (nums[1] << 16) | nums[2]) >>> 0);
+  }
+  if (nums.some((n) => n > 0xff)) return null;
+  return (((nums[0] << 24) | (nums[1] << 16) | (nums[2] << 8) | nums[3]) >>> 0);
+}
+
+function expandIpv6(raw: string): number[] | null {
+  let addr = raw.toLowerCase();
+  // Strip IPv4 dotted tail if present (e.g. ::ffff:127.0.0.1).
+  const lastColon = addr.lastIndexOf(':');
+  if (lastColon >= 0 && addr.slice(lastColon + 1).includes('.')) {
+    const v4 = parseIpv4Loose(addr.slice(lastColon + 1));
+    if (v4 === null) return null;
+    const hi = ((v4 >>> 16) & 0xffff).toString(16);
+    const lo = (v4 & 0xffff).toString(16);
+    addr = `${addr.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+
+  const halves = addr.split('::');
+  if (halves.length > 2) return null;
+  const parseGroups = (s: string) => (s ? s.split(':') : []);
+  const left = parseGroups(halves[0]);
+  const right = halves.length === 2 ? parseGroups(halves[1]) : [];
+  if (halves.length === 1 && left.length !== 8) return null;
+  const missing = 8 - (left.length + right.length);
+  if (missing < 0) return null;
+  const groups = [
+    ...left,
+    ...Array<string>(halves.length === 2 ? missing : 0).fill('0'),
+    ...right,
+  ];
+  if (groups.length !== 8) return null;
+  const out: number[] = [];
+  for (const g of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+    out.push(Number.parseInt(g, 16));
+  }
+  return out;
+}
+
+function isDisallowedHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (!host) return true;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host === 'metadata.google.internal'
+  ) {
+    return true;
+  }
+
+  // IPv6 (including IPv4-mapped ::ffff:a.b.c.d / ::ffff:7f00:1)
+  if (host.includes(':')) {
+    const groups = expandIpv6(host);
+    if (!groups) return true;
+    const allZero = groups.slice(0, 7).every((g) => g === 0);
+    if (allZero && (groups[7] === 0 || groups[7] === 1)) return true; // :: or ::1
+    if ((groups[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+    if ((groups[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+    if ((groups[0] & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+    // IPv4-mapped (::ffff:0:0/96) or IPv4-compatible (::/96)
+    const isMapped =
+      groups.slice(0, 5).every((g) => g === 0) &&
+      (groups[5] === 0xffff || groups[5] === 0);
+    if (isMapped) {
+      const v4 = (((groups[6] << 16) | groups[7]) >>> 0);
+      return isDisallowedIpv4Uint32(v4);
+    }
+    return false;
+  }
+
+  const v4 = parseIpv4Loose(host);
+  if (v4 !== null) {
+    return isDisallowedIpv4Uint32(v4);
+  }
+  return false;
 }
 
 export function assertValidHttpUrl(rawUrl: string): URL {
@@ -29,7 +145,45 @@ export function assertValidHttpUrl(rawUrl: string): URL {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new HttpError(400, 'Source URL must use http or https', 'invalid_url');
   }
+  if (parsed.username || parsed.password) {
+    throw new HttpError(400, 'Source URL must not contain credentials', 'invalid_url');
+  }
+  if (isDisallowedHost(parsed.hostname)) {
+    throw new HttpError(
+      400,
+      'Source URL host is not allowed (private, loopback, or metadata address)',
+      'invalid_url',
+    );
+  }
   return parsed;
+}
+
+async function safeFetch(
+  rawUrl: string,
+  init: RequestInit,
+  maxRedirects = MAX_REDIRECT_HOPS,
+): Promise<Response> {
+  let current = assertValidHttpUrl(rawUrl);
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const resp = await fetch(current.toString(), {
+      ...init,
+      redirect: 'manual',
+    });
+    if (resp.status >= 300 && resp.status < 400) {
+      const location = resp.headers.get('Location');
+      await resp.body?.cancel();
+      if (!location) {
+        return resp;
+      }
+      if (hop >= maxRedirects) {
+        throw new HttpError(400, 'Too many redirects from source URL', 'too_many_redirects');
+      }
+      current = assertValidHttpUrl(new URL(location, current).toString());
+      continue;
+    }
+    return resp;
+  }
+  throw new HttpError(400, 'Too many redirects from source URL', 'too_many_redirects');
 }
 
 function parseContentRangeTotal(header: string | null): number | null {
@@ -85,11 +239,11 @@ export async function inspectSourceUrl(rawUrl: string): Promise<LinkInspectionRe
 
   let headResp: Response | null = null;
   try {
-    headResp = await fetch(url.toString(), {
+    headResp = await safeFetch(url.toString(), {
       method: 'HEAD',
-      redirect: 'follow',
     });
-  } catch {
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
     headResp = null;
   }
 
@@ -115,9 +269,8 @@ export async function inspectSourceUrl(rawUrl: string): Promise<LinkInspectionRe
   // and check MP4 faststart atom ordering.
   let faststartHint: 'ok' | 'moov_after_mdat' | 'unknown' = 'unknown';
   try {
-    const probeResp = await fetch(url.toString(), {
+    const probeResp = await safeFetch(url.toString(), {
       method: 'GET',
-      redirect: 'follow',
       headers: {
         Range: 'bytes=0-4095',
         'Accept-Encoding': 'identity',
@@ -148,7 +301,8 @@ export async function inspectSourceUrl(rawUrl: string): Promise<LinkInspectionRe
     } else {
       await probeResp.body?.cancel();
     }
-  } catch {
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
     // Leave fallback values from HEAD
   }
 
@@ -193,9 +347,8 @@ async function uploadRangePart(
   let lastError: unknown;
   for (let attempt = 1; attempt <= MAX_PART_RETRIES; attempt++) {
     try {
-      const resp = await fetch(url, {
+      const resp = await safeFetch(url, {
         method: 'GET',
-        redirect: 'follow',
         headers: {
           Range: `bytes=${start}-${end}`,
           'Accept-Encoding': 'identity',
@@ -259,6 +412,7 @@ async function uploadRangePart(
         bytes: buffer.byteLength,
       };
     } catch (err) {
+      if (err instanceof HttpError) throw err;
       lastError = err;
       if (attempt < MAX_PART_RETRIES) {
         await new Promise((resolve) => setTimeout(resolve, attempt * 500));
@@ -519,9 +673,8 @@ export async function stepUploadJob(
     }
 
     // Fallback for small files when the source server does not support Range requests.
-    const resp = await fetch(job.source_url, {
+    const resp = await safeFetch(job.source_url, {
       method: 'GET',
-      redirect: 'follow',
       headers: { 'Accept-Encoding': 'identity' },
       cf: { cacheEverything: false, cacheTtl: -1 },
     });

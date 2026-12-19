@@ -8,11 +8,16 @@ export interface Env {
   PAIR_KV: KVNamespace;
 
   ADMIN_TOKEN: string;
+  STREAM_SIGNING_SECRET?: string;
   TMDB_API_KEY?: string;
   R2_ACCESS_KEY_ID?: string;
   R2_SECRET_ACCESS_KEY?: string;
   R2_ACCOUNT_ID?: string;
   R2_BUCKET_NAME?: string;
+
+  PAIR_RATE_LIMITER?: {
+    limit(options: { key: string }): Promise<{ success: boolean }>;
+  };
 
   PLAYBACK_URL_TTL_SECONDS?: string;
   PAIR_CODE_TTL_SECONDS?: string;
