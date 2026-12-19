@@ -305,6 +305,15 @@ void main() {
     expect(find.byKey(const Key('player_back10')), findsOneWidget);
     expect(find.byKey(const Key('player_play')), findsOneWidget);
     expect(find.byKey(const Key('player_fwd10')), findsOneWidget);
+    // Movie title has no empty episodeLabel second line and centers cleanly
+    expect(sampleMovie.episodeLabel, isNull);
+    final titleColumn = tester.widget<Column>(
+      find.ancestor(
+        of: find.text('Big Buck Bunny'),
+        matching: find.byType(Column),
+      ).first,
+    );
+    expect(titleColumn.children.length, 1);
 
     // Low buffer (< 10s ahead) shows badge
     engine.emitState(buffer: const Duration(seconds: 126));

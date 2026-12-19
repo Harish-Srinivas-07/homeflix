@@ -10,6 +10,8 @@ import 'package:package_info_plus/package_info_plus.dart';
 class Updater {
   static const _api =
       'https://api.github.com/repos/Harish-Srinivas-07/homeflix/releases/latest';
+  static const _changelogUrl =
+      'https://raw.githubusercontent.com/Harish-Srinivas-07/homeflix/master/CHANGELOG.md';
   static bool _ran = false;
 
   static List<int> _parseVersion(String s) => s
@@ -92,6 +94,171 @@ class Updater {
     }
   }
 
+  /// Extracts the Markdown body for [tag] (e.g. `v1.0.4` or `1.0.4`) from a
+  /// `CHANGELOG.md` document containing `## x.y.z` headings.
+  @visibleForTesting
+  static String? extractChangelogSection(String markdown, String tag) {
+    final target = tag.trim().replaceFirst(RegExp(r'^[vV]'), '').split('+').first;
+    if (target.isEmpty) return null;
+    final lines = markdown.replaceAll('\r\n', '\n').split('\n');
+    final headingRe = RegExp(r'^#{1,3}\s+[vV]?(\d+\.\d+(?:\.\d+)*(?:-[0-9A-Za-z.-]+)?)\b');
+
+    int? start;
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i].trim();
+      final m = headingRe.firstMatch(line);
+      if (m != null) {
+        if (start != null) {
+          final body = lines.sublist(start, i).join('\n').trim();
+          return body.isEmpty ? null : body;
+        }
+        if (m.group(1) == target) {
+          start = i + 1;
+        }
+      }
+    }
+    if (start != null) {
+      final body = lines.sublist(start).join('\n').trim();
+      return body.isEmpty ? null : body;
+    }
+    return null;
+  }
+
+  /// Cleans raw release/changelog Markdown into structured lines, dropping
+  /// GitHub's `**Full Changelog**: ...` footer and trailing compare URLs.
+  @visibleForTesting
+  static List<({String kind, String text})> parseChangelogLines(String raw) {
+    final out = <({String kind, String text})>[];
+    for (final rawLine in raw.replaceAll('\r\n', '\n').split('\n')) {
+      final line = rawLine.trim();
+      if (line.isEmpty) continue;
+      if (RegExp(r'^\*{0,2}Full Changelog\*{0,2}\s*:', caseSensitive: false)
+          .hasMatch(line)) {
+        continue;
+      }
+      if (RegExp(r'^https?://github\.com/\S+/compare/\S+$').hasMatch(line)) {
+        continue;
+      }
+      final heading = RegExp(r'^#{1,6}\s+(.+)$').firstMatch(line);
+      if (heading != null) {
+        out.add((kind: 'heading', text: heading.group(1)!.trim()));
+        continue;
+      }
+      final bullet = RegExp(r'^[-*+]\s+(.+)$').firstMatch(line);
+      if (bullet != null) {
+        out.add((kind: 'bullet', text: bullet.group(1)!.trim()));
+        continue;
+      }
+      out.add((kind: 'text', text: line));
+    }
+    return out;
+  }
+
+  static List<InlineSpan> _inlineSpans(String input, TextStyle base) {
+    final spans = <InlineSpan>[];
+    final tokenRe = RegExp(r'\*\*(.+?)\*\*|`([^`]+)`');
+    var last = 0;
+    for (final m in tokenRe.allMatches(input)) {
+      if (m.start > last) {
+        spans.add(TextSpan(text: input.substring(last, m.start), style: base));
+      }
+      final bold = m.group(1);
+      final code = m.group(2);
+      if (bold != null) {
+        spans.add(
+          TextSpan(
+            text: bold,
+            style: base.copyWith(fontWeight: FontWeight.w700),
+          ),
+        );
+      } else if (code != null) {
+        spans.add(
+          TextSpan(
+            text: code,
+            style: base.copyWith(
+              fontFamily: 'monospace',
+              fontSize: (base.fontSize ?? 14) - 1,
+            ),
+          ),
+        );
+      }
+      last = m.end;
+    }
+    if (last < input.length) {
+      spans.add(TextSpan(text: input.substring(last), style: base));
+    }
+    return spans;
+  }
+
+  static Widget _buildChangelogView(String raw) {
+    final entries = parseChangelogLines(raw);
+    if (entries.isEmpty) return const SizedBox.shrink();
+
+    const baseStyle = TextStyle(fontSize: 13.5, height: 1.4);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (var i = 0; i < entries.length; i++)
+          Padding(
+            padding: EdgeInsets.only(
+              top: entries[i].kind == 'heading' && i > 0 ? 10 : 0,
+              bottom: 6,
+            ),
+            child: switch (entries[i].kind) {
+              'heading' => Text(
+                  entries[i].text,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              'bullet' => Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.only(top: 1, right: 8),
+                      child: Text('•', style: baseStyle),
+                    ),
+                    Expanded(
+                      child: Text.rich(
+                        TextSpan(
+                          children: _inlineSpans(entries[i].text, baseStyle),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              _ => Text.rich(
+                  TextSpan(
+                    children: _inlineSpans(entries[i].text, baseStyle),
+                  ),
+                ),
+            },
+          ),
+      ],
+    );
+  }
+
+  static Future<String?> _fetchChangelogNotes(
+    String tag,
+    String? fallbackBody,
+  ) async {
+    try {
+      final res = await http
+          .get(Uri.parse(_changelogUrl))
+          .timeout(const Duration(seconds: 6));
+      if (res.statusCode == 200) {
+        final section = extractChangelogSection(res.body, tag);
+        if (section != null && section.isNotEmpty) return section;
+      }
+    } catch (_) {
+      // Fall back to GitHub release body below.
+    }
+    final clean = fallbackBody?.trim();
+    return (clean != null && clean.isNotEmpty) ? clean : null;
+  }
+
   static Future<void> check(BuildContext context) async {
     if (_ran || !Platform.isAndroid) return;
     _ran = true;
@@ -122,15 +289,22 @@ class Updater {
       );
       if (apk == null || !context.mounted) return;
 
-      final notes = (json['body'] as String?)?.trim();
+      final notes = await _fetchChangelogNotes(tag, json['body'] as String?);
+      if (!context.mounted) return;
+      final parsedLines =
+          notes != null ? parseChangelogLines(notes) : const [];
       final shouldUpdate = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text('Update available ($tag)'),
-          content: (notes != null && notes.isNotEmpty)
-              ? SingleChildScrollView(
-                  child: Text(
-                    notes.length > 400 ? '${notes.substring(0, 400)}…' : notes,
+          content: parsedLines.isNotEmpty
+              ? ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(ctx).height * 0.55,
+                    maxWidth: 460,
+                  ),
+                  child: SingleChildScrollView(
+                    child: _buildChangelogView(notes!),
                   ),
                 )
               : Text(

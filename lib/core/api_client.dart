@@ -430,4 +430,13 @@ class HomeflixApiClient {
       ),
     );
   }
+
+  Future<void> deleteDevice(String deviceId) async {
+    await _requestJson(
+      () => _dio.delete<dynamic>(
+        '/admin/devices/$deviceId',
+        options: _adminOptions(),
+      ),
+    );
+  }
 }

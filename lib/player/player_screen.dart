@@ -480,6 +480,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final remaining = c.duration > shown ? c.duration - shown : Duration.zero;
     final ahead = (c.buffered - c.position).inSeconds.clamp(0, 999);
     final showBadge = c.buffering || ahead < 10;
+    final epLabel = c.currentItem.episodeLabel?.trim();
+    final hasEpLabel = epLabel != null && epLabel.isNotEmpty;
     final titleSize = isTv ? 28.0 : 19.0;
     final epSize = isTv ? 18.0 : 12.0;
     final timeSize = isTv ? 20.0 : 12.0;
@@ -560,7 +562,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                            crossAxisAlignment: hasEpLabel
+                                ? CrossAxisAlignment.start
+                                : CrossAxisAlignment.center,
                             children: [
                               if (!isTv)
                                 IconButton(
@@ -569,6 +573,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                 ),
                               Expanded(
                                 child: Column(
+                                  mainAxisSize: MainAxisSize.min,
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
@@ -581,9 +586,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                         color: HomeflixColors.textPrimary,
                                       ),
                                     ),
-                                    if (c.currentItem.episodeLabel != null)
+                                    if (hasEpLabel)
                                       Text(
-                                        c.currentItem.episodeLabel!,
+                                        epLabel,
                                         style: TextStyle(
                                           fontSize: epSize,
                                           color: HomeflixColors.textSecondary,

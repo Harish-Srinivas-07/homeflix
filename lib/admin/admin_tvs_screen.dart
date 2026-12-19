@@ -126,6 +126,42 @@ class _AdminTvsScreenState extends ConsumerState<AdminTvsScreen> {
     }
   }
 
+  Future<void> _deleteDevice(PairedDevice device) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: HomeflixColors.surface,
+        title: const Text('Delete Revoked Device?'),
+        content: Text(
+          'This removes "${device.name}" from your paired devices list.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    final client = ref.read(adminApiClientProvider);
+    if (client == null) return;
+    try {
+      await client.deleteDevice(device.id);
+      _loadDevices();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Delete failed: $e')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListView(
@@ -221,6 +257,7 @@ class _AdminTvsScreenState extends ConsumerState<AdminTvsScreen> {
             (d) => Card(
               margin: const EdgeInsets.only(bottom: 8),
               child: ListTile(
+                onLongPress: d.revoked ? () => _deleteDevice(d) : null,
                 leading: Icon(
                   LucideIcons.tv,
                   color: d.revoked
@@ -228,7 +265,9 @@ class _AdminTvsScreenState extends ConsumerState<AdminTvsScreen> {
                       : HomeflixColors.matchGreen,
                 ),
                 title: Text(d.name),
-                subtitle: Text(d.revoked ? 'Revoked' : 'Active'),
+                subtitle: Text(
+                  d.revoked ? 'Revoked · Hold to delete' : 'Active',
+                ),
                 trailing: d.revoked
                     ? null
                     : TextButton(

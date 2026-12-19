@@ -57,4 +57,39 @@ void main() {
       isNull,
     );
   });
+
+  test('Updater extracts version section from CHANGELOG.md and parses Markdown cleanly', () {
+    const md = '''
+# Changelog
+
+## 1.0.4
+- **Edit Metadata:** Added TMDB/IMDb bottom sheet.
+- Fixed `episodeLabel` spacing.
+
+## 1.0.3
+- Unified player.
+''';
+
+    final s104 = Updater.extractChangelogSection(md, 'v1.0.4');
+    expect(s104, isNotNull);
+    expect(s104, contains('Edit Metadata'));
+    expect(s104, isNot(contains('Unified player')));
+
+    final s103 = Updater.extractChangelogSection(md, '1.0.3+4');
+    expect(s103, '- Unified player.');
+    expect(Updater.extractChangelogSection(md, '9.9.9'), isNull);
+
+    final parsed = Updater.parseChangelogLines('''
+## What's Changed
+* **Player:** Smooth subtitles
+- Added `CHANGELOG.md` support
+
+**Full Changelog**: https://github.com/Harish-Srinivas-07/homeflix/compare/v1.0.2...v1.0.3
+https://github.com/Harish-Srinivas-07/homeflix/compare/v1.0.2...v1.0.3
+''');
+    expect(parsed.length, 3);
+    expect(parsed[0], (kind: 'heading', text: "What's Changed"));
+    expect(parsed[1], (kind: 'bullet', text: '**Player:** Smooth subtitles'));
+    expect(parsed[2], (kind: 'bullet', text: 'Added `CHANGELOG.md` support'));
+  });
 }

@@ -30,6 +30,11 @@ Player createLowRamStreamingPlayer() {
       'hwdec': 'auto-safe',
       'stream-lavf-o':
           'reconnect=1,reconnect_streamed=1,reconnect_delay_max=5',
+      'sub-back-color': '#00000000',
+      'sub-border-size': '2',
+      'sub-border-color': '#CC000000',
+      'sub-shadow-offset': '1',
+      'sub-shadow-color': '#CC000000',
     };
     for (final entry in props.entries) {
       platform.setProperty(entry.key, entry.value);
@@ -136,6 +141,40 @@ class MediaKitPlaybackEngine implements PlaybackEngine {
       controller: _controller,
       fit: fit,
       controls: NoVideoControls,
+      subtitleViewConfiguration: const SubtitleViewConfiguration(
+        style: TextStyle(
+          height: 1.3,
+          fontSize: 48.0,
+          letterSpacing: 0.2,
+          wordSpacing: 0.0,
+          color: Color(0xffffffff),
+          fontWeight: FontWeight.w600,
+          shadows: [
+            Shadow(
+              color: Color(0xE6000000),
+              blurRadius: 4,
+              offset: Offset(0, 1.5),
+            ),
+            Shadow(
+              color: Color(0xCC000000),
+              blurRadius: 10,
+              offset: Offset(0, 2),
+            ),
+            Shadow(
+              color: Color(0xB3000000),
+              blurRadius: 2,
+              offset: Offset(1, 0),
+            ),
+            Shadow(
+              color: Color(0xB3000000),
+              blurRadius: 2,
+              offset: Offset(-1, 0),
+            ),
+          ],
+        ),
+        textAlign: TextAlign.center,
+        padding: EdgeInsets.fromLTRB(32.0, 0.0, 32.0, 36.0),
+      ),
     );
   }
 }

@@ -1095,3 +1095,76 @@ test('Parallel upload batches concurrently, caps seedr.cc at 2, and retries fail
   assert.equal(retry.maxInFlight, 3);
   assert.ok((retry.partAttempts.get(2) ?? 0) >= 4);
 });
+
+test('DELETE /admin/devices/:id only deletes revoked devices', async () => {
+  const env = createTestEnv();
+  const ctx = createCtx();
+
+  const regRes = await worker.fetch(
+    new Request('https://worker.test/admin/devices/self', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.ADMIN_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'Bedroom TV' }),
+    }),
+    env,
+    ctx,
+  );
+  assert.equal(regRes.status, 201);
+  const { device_id: deviceId } = await regRes.json();
+
+  // Active device cannot be deleted
+  const activeDel = await worker.fetch(
+    new Request(`https://worker.test/admin/devices/${deviceId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${env.ADMIN_TOKEN}` },
+    }),
+    env,
+    ctx,
+  );
+  assert.equal(activeDel.status, 409);
+
+  // Revoke, then delete
+  const revokeRes = await worker.fetch(
+    new Request(`https://worker.test/admin/devices/${deviceId}/revoke`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${env.ADMIN_TOKEN}` },
+    }),
+    env,
+    ctx,
+  );
+  assert.equal(revokeRes.status, 200);
+
+  const delRes = await worker.fetch(
+    new Request(`https://worker.test/admin/devices/${deviceId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${env.ADMIN_TOKEN}` },
+    }),
+    env,
+    ctx,
+  );
+  assert.equal(delRes.status, 200);
+
+  const listRes = await worker.fetch(
+    new Request('https://worker.test/admin/devices', {
+      headers: { Authorization: `Bearer ${env.ADMIN_TOKEN}` },
+    }),
+    env,
+    ctx,
+  );
+  const { devices } = await listRes.json();
+  assert.equal(devices.length, 0);
+
+  // Missing device -> 404
+  const missingDel = await worker.fetch(
+    new Request(`https://worker.test/admin/devices/${deviceId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${env.ADMIN_TOKEN}` },
+    }),
+    env,
+    ctx,
+  );
+  assert.equal(missingDel.status, 404);
+});

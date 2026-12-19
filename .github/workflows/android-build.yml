@@ -185,13 +185,50 @@ jobs:
             echo "Signature verified successfully: $APK"
           done
 
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+
+          version = "${{ steps.version.outputs.version }}"
+          changelog = Path("CHANGELOG.md")
+          notes_path = Path("dist/release-notes.md")
+          notes_path.parent.mkdir(parents=True, exist_ok=True)
+          found = False
+          if changelog.exists():
+              lines = changelog.read_text(encoding="utf-8").splitlines()
+              heading = re.compile(r"^#{1,3}\s+[vV]?(\d+\.\d+(?:\.\d+)*(?:-[0-9A-Za-z.-]+)?)\b")
+              start = None
+              end = len(lines)
+              for i, line in enumerate(lines):
+                  m = heading.match(line.strip())
+                  if m:
+                      if start is not None:
+                          end = i
+                          break
+                      if m.group(1) == version:
+                          start = i + 1
+              if start is not None:
+                  body = "\n".join(lines[start:end]).strip()
+                  if body:
+                      notes_path.write_text(body + "\n", encoding="utf-8")
+                      found = True
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"has_notes={'true' if found else 'false'}\n")
+          PY
+
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           target_commitish: ${{ github.sha }}
           name: Homeflix ${{ steps.version.outputs.tag }}
-          generate_release_notes: true
+          body_path: ${{ steps.notes.outputs.has_notes == 'true' && 'dist/release-notes.md' || '' }}
+          generate_release_notes: ${{ steps.notes.outputs.has_notes != 'true' }}
           files: dist/*.apk
           fail_on_unmatched_files: true
           make_latest: true

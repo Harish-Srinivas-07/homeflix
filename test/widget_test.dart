@@ -697,4 +697,184 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets(
+      'AdminLibraryScreen Edit Metadata bottom sheet searches IMDb/TMDB, applies match, and PATCHes item',
+      (tester) async {
+    Map<String, dynamic>? lastPatch;
+    String? lastSearchQuery;
+    final dio = Dio(BaseOptions(baseUrl: 'https://mock-worker.local'));
+    dio.httpClientAdapter = _StubDioAdapter((options) async {
+      if (options.path == '/admin/items' && options.method == 'GET') {
+        return _jsonBody({
+          'items': [
+            {
+              'id': 'm1',
+              'kind': 'movie',
+              'title': 'Old Title',
+              'status': 'ready',
+              'created_at': '2026-12-18',
+              'poster_url': 'https://r2.local/presigned-poster.jpg',
+            },
+          ],
+        });
+      }
+      if (options.path == '/admin/tmdb/search') {
+        lastSearchQuery = options.queryParameters['q'] as String?;
+        return _jsonBody({
+          'results': [
+            {
+              'tmdb_id': 157336,
+              'kind': 'movie',
+              'title': 'Interstellar',
+              'year': 2014,
+              'overview': 'Explorers travel through a wormhole.',
+              'genres': ['Adventure', 'Drama', 'Sci-Fi'],
+              'poster_url': null,
+              'backdrop_url': null,
+            },
+          ],
+        });
+      }
+      if (options.path == '/admin/items/m1' && options.method == 'PATCH') {
+        lastPatch = Map<String, dynamic>.from(options.data as Map);
+        return _jsonBody({
+          'item': {
+            'id': 'm1',
+            'kind': lastPatch!['kind'],
+            'title': lastPatch!['title'],
+            'year': lastPatch!['year'],
+            'overview': lastPatch!['overview'],
+            'genres': lastPatch!['genres'],
+            'tmdb_id': lastPatch!['tmdb_id'],
+            'status': 'ready',
+            'created_at': '2026-12-18',
+          },
+        });
+      }
+      return _jsonBody({}, 404);
+    });
+
+    final client = HomeflixApiClient(
+      baseUrl: 'https://mock-worker.local',
+      dio: dio,
+      adminToken: 'mock-admin-token',
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          adminApiClientProvider.overrideWithValue(client),
+        ],
+        child: MaterialApp(
+          theme: HomeflixTheme.dark(),
+          home: const Scaffold(body: AdminLibraryScreen()),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.text('Old Title'), findsOneWidget);
+
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Edit Metadata'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const Key('edit_tmdb_query')),
+      'tt0816692',
+    );
+    await tester.tap(find.byKey(const Key('edit_tmdb_search')));
+    await tester.pumpAndSettle();
+    expect(lastSearchQuery, 'tt0816692');
+    expect(find.text('Interstellar'), findsOneWidget);
+
+    await tester.tap(find.text('Interstellar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('edit_metadata_save')));
+    await tester.pumpAndSettle();
+
+    expect(lastPatch, isNotNull);
+    expect(lastPatch!['title'], 'Interstellar');
+    expect(lastPatch!['year'], 2014);
+    expect(lastPatch!['tmdb_id'], 157336);
+    expect(lastPatch!['genres'], ['Adventure', 'Drama', 'Sci-Fi']);
+    expect(lastPatch!['overview'], 'Explorers travel through a wormhole.');
+  });
+
+  testWidgets('AdminTvsScreen long-press deletes revoked devices only',
+      (tester) async {
+    final deletedIds = <String>[];
+    final devices = <Map<String, dynamic>>[
+      {
+        'id': 'd-active',
+        'name': 'Hall TV',
+        'created_at': '2026-12-18',
+        'revoked': 0,
+      },
+      {
+        'id': 'd-revoked',
+        'name': 'Old Phone',
+        'created_at': '2026-12-17',
+        'revoked': 1,
+      },
+    ];
+
+    final dio = Dio(BaseOptions(baseUrl: 'https://mock-worker.local'));
+    dio.httpClientAdapter = _StubDioAdapter((options) async {
+      if (options.path == '/admin/devices' && options.method == 'GET') {
+        return _jsonBody({'devices': devices});
+      }
+      if (options.path.startsWith('/admin/devices/') &&
+          options.method == 'DELETE') {
+        final id = options.path.split('/').last;
+        deletedIds.add(id);
+        devices.removeWhere((d) => d['id'] == id);
+        return _jsonBody({'deleted': true, 'id': id});
+      }
+      return _jsonBody({}, 404);
+    });
+
+    final client = HomeflixApiClient(
+      baseUrl: 'https://mock-worker.local',
+      dio: dio,
+      adminToken: 'mock-admin-token',
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          adminApiClientProvider.overrideWithValue(client),
+        ],
+        child: MaterialApp(
+          theme: HomeflixTheme.dark(),
+          home: const Scaffold(body: AdminTvsScreen()),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+
+    expect(find.text('Hall TV'), findsOneWidget);
+    expect(find.text('Old Phone'), findsOneWidget);
+    expect(find.text('Revoked · Hold to delete'), findsOneWidget);
+
+    // Long-pressing an active device does nothing
+    await tester.longPress(find.text('Hall TV'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Revoked Device?'), findsNothing);
+
+    // Long-pressing a revoked device prompts and deletes
+    await tester.longPress(find.text('Old Phone'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Revoked Device?'), findsOneWidget);
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
+    await tester.pumpAndSettle();
+
+    expect(deletedIds, ['d-revoked']);
+    expect(find.text('Old Phone'), findsNothing);
+    expect(find.text('Hall TV'), findsOneWidget);
+  });
 }

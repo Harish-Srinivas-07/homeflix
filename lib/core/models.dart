@@ -102,8 +102,9 @@ class MediaItem {
         'S${season!.toString().padLeft(2, '0')}E${episode!.toString().padLeft(2, '0')}',
       );
     }
-    if (title.isNotEmpty && title != seriesTitle) {
-      parts.add(title);
+    final cleanTitle = title.trim();
+    if (cleanTitle.isNotEmpty && cleanTitle != seriesTitle?.trim()) {
+      parts.add(cleanTitle);
     }
     return parts.isEmpty ? null : parts.join(' · ');
   }

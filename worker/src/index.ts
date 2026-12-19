@@ -656,6 +656,34 @@ async function handleRoute(
       return jsonResponse({ revoked: true, id: deviceId });
     }
 
+    // Delete a revoked device
+    const deviceDeleteMatch = /^\/admin\/devices\/([^/]+)$/.exec(path);
+    if (deviceDeleteMatch && method === 'DELETE') {
+      const deviceId = decodeURIComponent(deviceDeleteMatch[1]);
+      const existing = await env.DB.prepare(
+        'SELECT id, revoked FROM devices WHERE id = ? LIMIT 1',
+      )
+        .bind(deviceId)
+        .first<{ id: string; revoked: number }>();
+      if (!existing) {
+        throw new HttpError(404, 'Device not found', 'not_found');
+      }
+      if (!existing.revoked) {
+        throw new HttpError(
+          409,
+          'Revoke this device before deleting it',
+          'device_active',
+        );
+      }
+      await env.DB.prepare('DELETE FROM progress WHERE device_id = ?')
+        .bind(deviceId)
+        .run();
+      await env.DB.prepare('DELETE FROM devices WHERE id = ?')
+        .bind(deviceId)
+        .run();
+      return jsonResponse({ deleted: true, id: deviceId });
+    }
+
     throw new HttpError(404, 'Admin route not found', 'not_found');
   }
 
