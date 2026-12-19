@@ -3,7 +3,12 @@ name: Android Release
 on:
   push:
     branches: [main, master]
+    paths-ignore: ['worker/**', 'docs/**', 'README.md']
   workflow_dispatch:
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -16,6 +21,7 @@ jobs:
   build-release:
     name: Build and publish Android APK
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     permissions:
       contents: write
 
@@ -76,7 +82,7 @@ jobs:
         id: defines
         shell: bash
         env:
-          WORKER_BASE_URL: ${{ secrets.WORKER_BASE_URL }}
+          WORKER_BASE_URL: ${{ vars.WORKER_BASE_URL || secrets.WORKER_BASE_URL }}
           UPDATE_REPO: ${{ github.repository }}
           UPDATE_BRANCH: ${{ github.ref_name }}
         run: |
@@ -85,9 +91,9 @@ jobs:
           FLAGS="--dart-define=UPDATE_REPO=${UPDATE_REPO} --dart-define=UPDATE_BRANCH=${UPDATE_BRANCH}"
           if [[ -n "$WORKER_URL" ]]; then
             FLAGS="$FLAGS --dart-define=WORKER_BASE_URL=${WORKER_URL}"
-            echo "Baking optional WORKER_BASE_URL secret into APK."
+            echo "Baking optional WORKER_BASE_URL into APK."
           else
-            echo "WORKER_BASE_URL not set; building universal APK (Phone Setup + TV Reverse QR)."
+            echo "WORKER_BASE_URL not set; building unconfigured APK (Phone Setup + TV Reverse QR)."
           fi
           echo "flags=$FLAGS" >> "$GITHUB_OUTPUT"
 
@@ -122,10 +128,11 @@ jobs:
         run: rm -rf ~/.gradle/caches
 
       - name: Build release APKs (ARM64 + ARM32)
+        env:
+          DEFINES: ${{ steps.defines.outputs.flags }}
         run: >
           flutter build apk --release --split-per-abi
-          --target-platform android-arm,android-arm64
-          ${{ steps.defines.outputs.flags }}
+          --target-platform android-arm,android-arm64 $DEFINES
 
       - name: Save release APKs
         shell: bash
@@ -141,12 +148,13 @@ jobs:
           done
 
       - name: Build TV APKs (arm64 + armv7)
+        env:
+          DEFINES: ${{ steps.defines.outputs.flags }}
         run: >
           flutter build apk --release --split-per-abi
           --target-platform android-arm,android-arm64
           -t lib/main_tv.dart
-          --obfuscate --split-debug-info=build/symbols
-          ${{ steps.defines.outputs.flags }}
+          --obfuscate --split-debug-info=build/symbols $DEFINES
 
       - name: Save TV APKs
         shell: bash

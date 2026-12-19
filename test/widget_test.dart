@@ -271,7 +271,7 @@ void main() {
     expect(AppConfig.playerBufferSizeBytes, 64 * 1024 * 1024);
     expect(AppConfig.playerBackBufferSizeBytes, 8 * 1024 * 1024);
     expect(AppConfig.playerReadaheadSeconds, 180);
-    expect(AppConfig.useParallelProxy, isFalse);
+    expect(AppConfig.useParallelProxy, isTrue);
     expect(AppConfig.proxyParallel, 8);
     expect(AppConfig.progressSaveInterval.inSeconds, 15);
     expect(AppConfig.pairingPollInterval.inSeconds, 2);
