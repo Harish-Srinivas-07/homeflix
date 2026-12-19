@@ -7,7 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../core/models.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
-import 'tv_player_screen.dart';
+import '../player/player_screen.dart';
 import 'tv_widgets.dart';
 
 class TvDetailsScreen extends ConsumerStatefulWidget {
@@ -56,7 +56,7 @@ class _TvDetailsScreenState extends ConsumerState<TvDetailsScreen> {
   Future<void> _openPlayer(MediaItem target, {int? startPositionS}) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => TvPlayerScreen(
+        builder: (_) => PlayerScreen(
           item: target,
           seriesEpisodes: _episodes,
           overrideStartPositionS: startPositionS,

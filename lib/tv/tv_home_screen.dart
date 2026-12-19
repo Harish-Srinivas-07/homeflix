@@ -8,8 +8,8 @@ import '../core/api_client.dart';
 import '../core/models.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
+import '../player/player_screen.dart';
 import 'tv_details_screen.dart';
-import 'tv_player_screen.dart';
 import 'tv_search_screen.dart';
 import 'tv_widgets.dart';
 
@@ -121,7 +121,7 @@ class _TvHomeScreenState extends ConsumerState<TvHomeScreen> {
 
   Future<void> _playItem(MediaItem item) async {
     await Navigator.of(context).push<void>(
-      MaterialPageRoute(builder: (_) => TvPlayerScreen(item: item)),
+      MaterialPageRoute(builder: (_) => PlayerScreen(item: item)),
     );
     _loadLibrary();
   }

@@ -9,12 +9,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:homeflix/core/api_client.dart';
+import 'package:homeflix/core/device.dart';
 import 'package:homeflix/core/models.dart';
 import 'package:homeflix/core/player_config.dart';
 import 'package:homeflix/core/providers.dart';
 import 'package:homeflix/core/storage.dart';
 import 'package:homeflix/core/theme.dart';
-import 'package:homeflix/tv/tv_player_screen.dart';
+import 'package:homeflix/player/player_screen.dart';
 import 'package:media_kit/media_kit.dart';
 
 const _liveVideoUrl = 'https://media.w3.org/2010/05/sintel/trailer.mp4';
@@ -199,7 +200,7 @@ void main() {
   );
 
   testWidgets(
-    'TvPlayerScreen streams online video URL, toggles Play/Pause, scrubs via D-pad, and saves resume position',
+    'PlayerScreen (TV) streams online video URL, toggles Play/Pause, scrubs via D-pad, and saves resume position',
     (tester) async {
       final engine = _LiveTestPlaybackEngine();
       final savedPositions = <int>[];
@@ -257,6 +258,15 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            deviceFormFactorProvider.overrideWithValue(
+              const AsyncData(
+                DeviceFormFactor(
+                  isTv: true,
+                  deviceName: 'Test TV',
+                  hasLeanbackFeature: true,
+                ),
+              ),
+            ),
             tvCredentialsProvider.overrideWith(_FakeTvCreds.new),
             tvApiClientProvider.overrideWithValue(client),
             playbackEngineFactoryProvider.overrideWithValue(() => engine),
@@ -264,7 +274,7 @@ void main() {
           child: MaterialApp(
             theme: HomeflixTheme.dark(isTv: true),
             builder: Dpad.wrap(),
-            home: const TvPlayerScreen(item: sintel),
+            home: const PlayerScreen(item: sintel),
           ),
         ),
       );

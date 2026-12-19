@@ -27,7 +27,7 @@ jobs:
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -60,11 +60,10 @@ jobs:
         shell: bash
         env:
           WORKER_BASE_URL: ${{ secrets.WORKER_BASE_URL }}
-          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
         run: |
           set -euo pipefail
-          test -n "$WORKER_BASE_URL" && test -n "$ADMIN_TOKEN" || {
-            echo 'Missing WORKER_BASE_URL or ADMIN_TOKEN secrets.' >&2
+          test -n "$WORKER_BASE_URL" || {
+            echo 'Missing WORKER_BASE_URL secret.' >&2
             exit 1
           }
           cp lib/env.example.dart lib/env.dart
@@ -79,13 +78,11 @@ jobs:
               return val.replace("\\", "\\\\").replace("'", "\\'").replace("$", "\\$")
 
           worker_url = dart_escape(os.environ["WORKER_BASE_URL"].rstrip("/"))
-          admin_token = dart_escape(os.environ["ADMIN_TOKEN"])
 
           old_url = "https://homeflix-worker.your-subdomain.workers.dev"
-          old_token = "replace-with-strong-random-admin-secret"
-          assert old_url in text and old_token in text, "Placeholders not found in lib/env.example.dart"
+          assert old_url in text, "Placeholder not found in lib/env.example.dart"
 
-          text = text.replace(old_url, worker_url, 1).replace(old_token, admin_token, 1)
+          text = text.replace(old_url, worker_url, 1)
           path.write_text(text, encoding="utf-8")
           PY
 

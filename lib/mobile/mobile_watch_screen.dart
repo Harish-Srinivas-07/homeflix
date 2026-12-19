@@ -8,8 +8,8 @@ import '../core/device.dart';
 import '../core/models.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
+import '../player/player_screen.dart';
 import 'mobile_details_screen.dart';
-import 'mobile_player_screen.dart';
 import 'mobile_search_screen.dart';
 
 enum _MobileWatchFilter { all, movies, series }
@@ -183,7 +183,7 @@ class _MobileWatchScreenState extends ConsumerState<MobileWatchScreen> {
 
   Future<void> _playItem(MediaItem item) async {
     await Navigator.of(context).push<void>(
-      MaterialPageRoute(builder: (_) => MobilePlayerScreen(item: item)),
+      MaterialPageRoute(builder: (_) => PlayerScreen(item: item)),
     );
     _loadLibrary();
   }

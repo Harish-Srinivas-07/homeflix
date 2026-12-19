@@ -6,7 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../core/models.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
-import 'mobile_player_screen.dart';
+import '../player/player_screen.dart';
 
 class MobileDetailsScreen extends ConsumerStatefulWidget {
   const MobileDetailsScreen({super.key, required this.initialItem});
@@ -51,7 +51,7 @@ class _MobileDetailsScreenState extends ConsumerState<MobileDetailsScreen> {
   Future<void> _play(MediaItem target, {int? startPositionS}) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => MobilePlayerScreen(
+        builder: (_) => PlayerScreen(
           item: target,
           seriesEpisodes: _episodes,
           overrideStartPositionS: startPositionS,

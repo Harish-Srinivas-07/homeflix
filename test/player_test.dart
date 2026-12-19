@@ -8,13 +8,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:homeflix/core/api_client.dart';
+import 'package:homeflix/core/device.dart';
 import 'package:homeflix/core/models.dart';
 import 'package:homeflix/core/player_config.dart';
 import 'package:homeflix/core/providers.dart';
 import 'package:homeflix/core/storage.dart';
 import 'package:homeflix/core/theme.dart';
-import 'package:homeflix/mobile/mobile_player_screen.dart';
-import 'package:homeflix/tv/tv_player_screen.dart';
+import 'package:homeflix/player/player_controller.dart';
+import 'package:homeflix/player/player_screen.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:media_kit/media_kit.dart';
 
@@ -188,7 +189,7 @@ void main() {
   );
 
   testWidgets(
-      'TvPlayerScreen opens presigned R2 URL, tracks buffer, recovers from 403, and obeys D-pad controls',
+      'PlayerScreen (TV) opens presigned R2 URL, tracks buffer, recovers from 403, and obeys D-pad controls',
       (tester) async {
     var playRequests = 0;
     final savedPositions = <int>[];
@@ -240,6 +241,15 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          deviceFormFactorProvider.overrideWithValue(
+            const AsyncData(
+              DeviceFormFactor(
+                isTv: true,
+                deviceName: 'Test TV',
+                hasLeanbackFeature: true,
+              ),
+            ),
+          ),
           tvCredentialsProvider.overrideWith(_FakeTvCreds.new),
           tvApiClientProvider.overrideWithValue(client),
           playbackEngineFactoryProvider.overrideWithValue(() => engine),
@@ -247,7 +257,7 @@ void main() {
         child: MaterialApp(
           theme: HomeflixTheme.dark(isTv: true),
           builder: Dpad.wrap(),
-          home: const TvPlayerScreen(item: sampleMovie),
+          home: const PlayerScreen(item: sampleMovie),
         ),
       ),
     );
@@ -285,7 +295,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
     expect(find.text('Pause'), findsNothing);
-    expect(find.byType(TvPlayerScreen), findsOneWidget);
+    expect(find.byType(PlayerScreen), findsOneWidget);
 
     // 4. Hidden-overlay Right tap skips +10s
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
@@ -313,7 +323,7 @@ void main() {
     expect(savedPositions, contains(240));
   });
 
-  testWidgets('MobilePlayerScreen opens stream, tracks buffer, and saves progress',
+  testWidgets('PlayerScreen (phone) opens stream, tracks buffer, handles gestures, and saves progress',
       (tester) async {
     final savedPositions = <int>[];
     final engine = _FakePlaybackEngine();
@@ -358,13 +368,22 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          deviceFormFactorProvider.overrideWithValue(
+            const AsyncData(
+              DeviceFormFactor(
+                isTv: false,
+                deviceName: 'Test Phone',
+                hasLeanbackFeature: false,
+              ),
+            ),
+          ),
           tvCredentialsProvider.overrideWith(_FakeTvCreds.new),
           tvApiClientProvider.overrideWithValue(client),
           playbackEngineFactoryProvider.overrideWithValue(() => engine),
         ],
         child: MaterialApp(
           theme: HomeflixTheme.dark(),
-          home: const MobilePlayerScreen(item: sampleMovie),
+          home: const PlayerScreen(item: sampleMovie),
         ),
       ),
     );
@@ -456,10 +475,188 @@ void main() {
     await tester.pump();
     expect(engine.seekCalls.last, const Duration(seconds: 55));
 
+    // Tap toggles overlay off, then back on (wait past kDoubleTapTimeout)
+    await tester.tapAt(const Offset(200, 120));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Pause'), findsNothing);
+    await tester.tapAt(const Offset(200, 120));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Pause'), findsOneWidget);
+
+    // Double-tap right side skips +10s
+    await tester.tapAt(const Offset(650, 120));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(const Offset(650, 120));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(engine.seekCalls.last, const Duration(seconds: 65));
+
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 20));
     expect(engine.stopped, true);
     expect(engine.disposed, true);
-    expect(savedPositions, contains(55));
+    expect(savedPositions, contains(65));
+  });
+
+  group('PlayerController', () {
+    const ep1 = MediaItem(
+      id: 'ep1',
+      kind: ItemKind.episode,
+      title: 'Pilot',
+      seriesTitle: 'Demo Show',
+      season: 1,
+      episode: 1,
+      status: ItemStatus.ready,
+      createdAt: '2026-12-18',
+    );
+    const ep2 = MediaItem(
+      id: 'ep2',
+      kind: ItemKind.episode,
+      title: 'Second',
+      seriesTitle: 'Demo Show',
+      season: 1,
+      episode: 2,
+      status: ItemStatus.ready,
+      createdAt: '2026-12-18',
+    );
+    const ep3 = MediaItem(
+      id: 'ep3',
+      kind: ItemKind.episode,
+      title: 'Third',
+      seriesTitle: 'Demo Show',
+      season: 1,
+      episode: 3,
+      status: ItemStatus.ready,
+      createdAt: '2026-12-18',
+    );
+
+    HomeflixApiClient makeClient({
+      required void Function(String id) onPlay,
+      required void Function(String id, int pos) onProgress,
+    }) {
+      final dio = Dio(BaseOptions(baseUrl: 'https://mock-worker.local'));
+      dio.httpClientAdapter = _StubAdapter((options) async {
+        final playMatch = RegExp(r'^/items/([^/]+)/play$').firstMatch(options.path);
+        if (playMatch != null) {
+          final id = playMatch.group(1)!;
+          onPlay(id);
+          return ResponseBody.fromString(
+            jsonEncode({
+              'item_id': id,
+              'url': 'https://acc.r2.cloudflarestorage.com/homeflix-media/$id.mp4',
+              'expires_at': '2026-12-18T18:00:00Z',
+              'ttl_s': 21600,
+              'position_s': 30,
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
+          );
+        }
+        final progMatch =
+            RegExp(r'^/items/([^/]+)/progress$').firstMatch(options.path);
+        if (progMatch != null) {
+          final id = progMatch.group(1)!;
+          final data = options.data as Map<String, dynamic>;
+          onProgress(id, (data['position_s'] as num).toInt());
+          return ResponseBody.fromString(
+            jsonEncode({'saved': true}),
+            200,
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
+          );
+        }
+        return ResponseBody.fromString('{}', 404);
+      });
+      return HomeflixApiClient(
+        baseUrl: 'https://mock-worker.local',
+        dio: dio,
+        deviceToken: 'tv-token',
+      );
+    }
+
+    test('403 triggers one refresh and resumes at the same position', () async {
+      final plays = <String>[];
+      final engine = _FakePlaybackEngine();
+      final controller = PlayerController(
+        engine: engine,
+        api: makeClient(onPlay: plays.add, onProgress: (_, _) {}),
+        item: sampleMovie,
+      );
+
+      controller.start();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(plays.length, 1);
+
+      engine.emitState(
+        position: const Duration(seconds: 215),
+        error: 'tcp: HTTP 403 Forbidden',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(plays.length, 2);
+      expect(engine.openCalls.length, 2);
+      expect(engine.openCalls.last.start, const Duration(seconds: 215));
+      expect(controller.error, isNull);
+
+      controller.dispose();
+    });
+
+    test('nextEpisode and previousEpisode navigate episode list accurately', () {
+      final controller = PlayerController(
+        engine: _FakePlaybackEngine(),
+        api: makeClient(onPlay: (_) {}, onProgress: (_, _) {}),
+        item: ep2,
+        episodes: const [ep1, ep2, ep3],
+      );
+
+      expect(controller.previousEpisode?.id, 'ep1');
+      expect(controller.nextEpisode?.id, 'ep3');
+
+      controller.currentItem = ep1;
+      expect(controller.previousEpisode, isNull);
+      expect(controller.nextEpisode?.id, 'ep2');
+
+      controller.currentItem = ep3;
+      expect(controller.previousEpisode?.id, 'ep2');
+      expect(controller.nextEpisode, isNull);
+
+      final movieController = PlayerController(
+        engine: _FakePlaybackEngine(),
+        api: makeClient(onPlay: (_) {}, onProgress: (_, _) {}),
+        item: sampleMovie,
+      );
+      expect(movieController.previousEpisode, isNull);
+      expect(movieController.nextEpisode, isNull);
+
+      controller.dispose();
+      movieController.dispose();
+    });
+
+    test('saves progress on dispose', () async {
+      final saved = <(String, int)>[];
+      final engine = _FakePlaybackEngine();
+      final controller = PlayerController(
+        engine: engine,
+        api: makeClient(
+          onPlay: (_) {},
+          onProgress: (id, pos) => saved.add((id, pos)),
+        ),
+        item: sampleMovie,
+      );
+
+      controller.start();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      engine.emitState(position: const Duration(seconds: 175));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      controller.dispose();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(saved, contains(('m1', 175)));
+      expect(engine.stopped, isTrue);
+      expect(engine.disposed, isTrue);
+    });
   });
 }

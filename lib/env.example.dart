@@ -24,7 +24,7 @@ abstract final class Env {
 
   /// Default Admin secret token used to prefill/configure the Admin phone app.
   /// Must match the `ADMIN_TOKEN` secret configured on the Cloudflare Worker.
-  static const String adminToken = 'replace-with-strong-random-admin-secret';
+  static const String adminToken = '';
 
   // ---------------------------------------------------------------------------
   // TMDB Image CDN (Public image host; API key stays on the Worker)
