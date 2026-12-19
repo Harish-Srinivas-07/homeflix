@@ -3,6 +3,7 @@ import { HttpError, errorResponse, jsonResponse, parseGenres, parseJsonBody } fr
 import {
   R2_URI_PREFIX,
   createPresignedR2GetUrl,
+  createSignedWorkerStreamUrl,
   resolvePosterOrBackdropUrl,
   verifyStreamSignature,
 } from './r2_sign';
@@ -869,8 +870,11 @@ async function handleRoute(
       throw new HttpError(404, 'Playable item not found', 'not_found');
     }
 
+    const preferWorkerStream = url.searchParams.get('mode') === 'stream';
     const [{ url: signedUrl, expiresAt }, progressRow] = await Promise.all([
-      createPresignedR2GetUrl(env, item.r2_key, playbackTtl, url.origin),
+      preferWorkerStream
+        ? createSignedWorkerStreamUrl(env, item.r2_key, playbackTtl, url.origin)
+        : createPresignedR2GetUrl(env, item.r2_key, playbackTtl, url.origin),
       env.DB.prepare(
         'SELECT position_s FROM progress WHERE device_id = ? AND item_id = ? LIMIT 1',
       )

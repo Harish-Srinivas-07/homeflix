@@ -94,6 +94,8 @@ class _FakePlaybackEngine implements PlaybackEngine {
   Stream<String> get errorStream => _error.stream;
   @override
   bool get isPlaying => _isPlaying;
+  @override
+  bool get prefersWorkerStream => false;
 
   void emit({
     Duration? position,

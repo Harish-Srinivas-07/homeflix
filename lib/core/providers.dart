@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api_client.dart';
+import 'config.dart';
+import 'device.dart';
 import 'player_config.dart';
 import 'storage.dart';
 
@@ -8,9 +10,16 @@ final secureStorageProvider = Provider<SecureStorageService>(
   (ref) => const SecureStorageService(),
 );
 
-final playbackEngineFactoryProvider = Provider<PlaybackEngine Function()>(
-  (ref) => MediaKitPlaybackEngine.new,
-);
+final playbackEngineFactoryProvider = Provider<PlaybackEngine Function()>((ref) {
+  final isTv = ref.watch(deviceFormFactorProvider).value?.isTv ?? false;
+  final workerHost = ref.watch(tvCredentialsProvider).value?.workerUrl;
+  return () => MediaKitPlaybackEngine(
+        enableDiskCache: isTv,
+        useParallelProxy: AppConfig.useParallelProxy,
+        proxyParallel: AppConfig.proxyParallel,
+        workerHost: workerHost,
+      );
+});
 
 class AdminCredentialsNotifier extends AsyncNotifier<AdminCredentials> {
   @override

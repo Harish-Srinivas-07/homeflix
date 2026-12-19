@@ -80,7 +80,10 @@ class PlayerController extends ChangeNotifier {
     buffering = true;
     _notify();
     try {
-      final session = await client.getPlaybackSession(item.id);
+      final session = await client.getPlaybackSession(
+        item.id,
+        preferWorkerStream: engine.prefersWorkerStream,
+      );
       if (_disposed) return;
       final resume = startS ?? session.positionS;
       await engine.open(

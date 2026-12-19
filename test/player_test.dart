@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:homeflix/core/api_client.dart';
+import 'package:homeflix/core/config.dart';
 import 'package:homeflix/core/device.dart';
 import 'package:homeflix/core/models.dart';
 import 'package:homeflix/core/player_config.dart';
@@ -57,6 +58,9 @@ class _FakePlaybackEngine implements PlaybackEngine {
 
   @override
   bool get isPlaying => _playing;
+
+  @override
+  bool get prefersWorkerStream => false;
 
   void emitState({
     Duration? position,
@@ -732,6 +736,66 @@ void main() {
       expect(saved, contains(('m1', 175)));
       expect(engine.stopped, isTrue);
       expect(engine.disposed, isTrue);
+    });
+  });
+
+  group('buildMpvStreamingProperties', () {
+    test('uses Option 1 RAM buffer defaults when disk cache is unavailable', () {
+      final props = buildMpvStreamingProperties();
+      expect(props['cache'], 'yes');
+      expect(props['cache-on-disk'], 'no');
+      expect(props.containsKey('demuxer-cache-dir'), isFalse);
+      expect(props['demuxer-max-bytes'], '${AppConfig.playerBufferSizeBytes}');
+      expect(
+        props['demuxer-max-back-bytes'],
+        '${AppConfig.playerBackBufferSizeBytes}',
+      );
+      expect(
+        props['demuxer-readahead-secs'],
+        '${AppConfig.playerReadaheadSeconds}',
+      );
+      expect(props['cache-secs'], '${AppConfig.playerReadaheadSeconds}');
+      expect(
+        props['cache-pause-wait'],
+        '${AppConfig.playerCachePauseWaitSeconds}',
+      );
+      expect(
+        props['demuxer-hysteresis-secs'],
+        '${AppConfig.playerDemuxerHysteresisSeconds}',
+      );
+      expect(
+        props['network-timeout'],
+        '${AppConfig.playerNetworkTimeoutSeconds}',
+      );
+    });
+
+    test('falls back to RAM buffer when free storage is below threshold', () {
+      final props = buildMpvStreamingProperties(
+        diskCacheDir: '/data/user/0/com.harish.homeflix/cache/mpv_cache',
+        usableDiskBytes: AppConfig.playerMinFreeDiskCacheBytes - 1,
+      );
+      expect(props['cache-on-disk'], 'no');
+      expect(props.containsKey('demuxer-cache-dir'), isFalse);
+      expect(
+        props['demuxer-readahead-secs'],
+        '${AppConfig.playerReadaheadSeconds}',
+      );
+    });
+
+    test('enables Option 2 10-min disk cache when storage meets threshold', () {
+      const dir = '/data/user/0/com.harish.homeflix/cache/mpv_cache';
+      final props = buildMpvStreamingProperties(
+        diskCacheDir: dir,
+        usableDiskBytes: AppConfig.playerMinFreeDiskCacheBytes,
+      );
+      expect(props['cache-on-disk'], 'yes');
+      expect(props['demuxer-cache-dir'], dir);
+      expect(
+        props['demuxer-readahead-secs'],
+        '${AppConfig.playerDiskReadaheadSeconds}',
+      );
+      expect(props['cache-secs'], '${AppConfig.playerDiskReadaheadSeconds}');
+      expect(props['demuxer-max-bytes'], '${AppConfig.playerBufferSizeBytes}');
     });
   });
 }

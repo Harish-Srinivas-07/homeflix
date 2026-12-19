@@ -64,15 +64,48 @@ abstract final class AppConfig {
   // ---------------------------------------------------------------------------
   // Player & Streaming Defaults (Low-RAM TV streaming, HTTP Range only)
   // ---------------------------------------------------------------------------
-  /// Forward read-ahead cache in bytes (24 MB = ~24-30 s of 8 Mbps video).
-  /// Kept compact alongside a 4 MB back-buffer to keep total TV RAM low.
-  static const int playerBufferSizeBytes = 24 * 1024 * 1024;
+  /// Forward read-ahead cache in bytes (64 MB = ~2-3 min of 3-4 Mbps video,
+  /// ~60-90 s of 6-8 Mbps video). When disk cache is active on TV, `mpv` applies
+  /// this cap to in-memory packet metadata while raw packets live on disk.
+  static const int playerBufferSizeBytes = 64 * 1024 * 1024;
 
-  /// Backward demuxer cache cap (4 MB) so `libmpv` does not double RAM usage.
-  static const int playerBackBufferSizeBytes = 4 * 1024 * 1024;
+  /// Backward demuxer cache cap (8 MB) for smooth `-10s` skips without doubling
+  /// RAM usage on low-memory TVs.
+  static const int playerBackBufferSizeBytes = 8 * 1024 * 1024;
 
-  /// Max read-ahead window in seconds.
-  static const int playerReadaheadSeconds = 25;
+  /// Max read-ahead window in seconds in RAM mode (3 minutes).
+  static const int playerReadaheadSeconds = 180;
+
+  /// Max read-ahead window in seconds when TV disk cache is active (10 minutes).
+  static const int playerDiskReadaheadSeconds = 600;
+
+  /// Seconds of buffered media to accumulate after a stall before resuming.
+  static const int playerCachePauseWaitSeconds = 5;
+
+  /// Hysteresis window in seconds so the demuxer does not wake/sleep constantly.
+  static const int playerDemuxerHysteresisSeconds = 10;
+
+  /// Network read timeout in seconds before triggering reconnect.
+  static const int playerNetworkTimeoutSeconds = 20;
+
+  /// Minimum free app-cache storage required before enabling `mpv`'s
+  /// append-only `cache-on-disk=yes` mode on TV (4 GB).
+  static const int playerMinFreeDiskCacheBytes = 4 * 1024 * 1024 * 1024;
+
+  /// Optional local parallel-range loopback proxy for R2 / Worker `/stream`.
+  /// Defaults to `false` so phone builds and CI stay unchanged; `main_tv.dart`
+  /// enables it (overridable via `--dart-define=USE_PARALLEL_PROXY=false`).
+  static const bool useParallelProxy = bool.fromEnvironment(
+    'USE_PARALLEL_PROXY',
+    defaultValue: false,
+  );
+
+  /// Concurrent 4 MiB Range chunks kept in flight by [R2ParallelProxy]
+  /// (clamped to `<= 16` chunks and `<= 64 MiB`).
+  static const int proxyParallel = int.fromEnvironment(
+    'PROXY_PARALLEL',
+    defaultValue: 8,
+  );
 
   /// How often the TV player saves resume progress while playing.
   static const Duration progressSaveInterval = Duration(seconds: 15);

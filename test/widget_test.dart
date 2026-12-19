@@ -268,9 +268,11 @@ void main() {
       () {
     expect(AppConfig.appName, 'HomeFlix');
     expect(AppConfig.applicationId, 'com.harish.homeflix');
-    expect(AppConfig.playerBufferSizeBytes, 24 * 1024 * 1024);
-    expect(AppConfig.playerBackBufferSizeBytes, 4 * 1024 * 1024);
-    expect(AppConfig.playerReadaheadSeconds, 25);
+    expect(AppConfig.playerBufferSizeBytes, 64 * 1024 * 1024);
+    expect(AppConfig.playerBackBufferSizeBytes, 8 * 1024 * 1024);
+    expect(AppConfig.playerReadaheadSeconds, 180);
+    expect(AppConfig.useParallelProxy, isFalse);
+    expect(AppConfig.proxyParallel, 8);
     expect(AppConfig.progressSaveInterval.inSeconds, 15);
     expect(AppConfig.pairingPollInterval.inSeconds, 2);
     expect(HomeflixTheme.dark().textTheme.bodyLarge?.fontFamily, 'Manrope');

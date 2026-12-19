@@ -142,10 +142,15 @@ class HomeflixApiClient {
     return ItemDetailResponse.fromJson(data);
   }
 
-  Future<PlaybackSession> getPlaybackSession(String itemId) async {
+  Future<PlaybackSession> getPlaybackSession(
+    String itemId, {
+    bool preferWorkerStream = false,
+  }) async {
     final data = await _requestJson(
       () => _dio.get<dynamic>(
         '/items/$itemId/play',
+        queryParameters:
+            preferWorkerStream ? const {'mode': 'stream'} : null,
         options: _deviceOptions(),
       ),
     );

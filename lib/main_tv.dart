@@ -4,6 +4,8 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'core/device.dart';
+import 'core/player_config.dart';
+import 'core/providers.dart';
 import 'tv/tv_shell.dart';
 
 void main() {
@@ -22,6 +24,18 @@ void main() {
             deviceName: 'Android TV',
             hasLeanbackFeature: true,
           ),
+        ),
+        playbackEngineFactoryProvider.overrideWith(
+          (ref) {
+            final workerHost =
+                ref.watch(tvCredentialsProvider).value?.workerUrl;
+            return () => MediaKitPlaybackEngine(
+                  enableDiskCache: true,
+                  useParallelProxy: true,
+                  proxyParallel: 8,
+                  workerHost: workerHost,
+                );
+          },
         ),
       ],
       child: const _HomeflixTvApp(),

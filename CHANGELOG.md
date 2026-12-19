@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.10
+- **TV:** parallel range streaming via Worker `/stream` (`8 x 4 MiB` chunks) fixes buffering on slow single-connection routes.
+
 ## 1.0.7
 - **1-Click Self-Hosted Setup:** Added Deploy to Cloudflare support with auto-initialized D1 schema, optional `TMDB_API_KEY`, and signed Worker `/stream` HTTP Range fallback (no R2 S3 API keys required).
 - **Reverse QR TV Setup:** Unconfigured TV builds serve a one-time token-protected LAN setup page so phones can send the Cloudflare Worker URL via camera or the Admin QR scanner.

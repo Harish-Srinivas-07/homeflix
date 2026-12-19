@@ -1287,3 +1287,52 @@ test('Zero-R2-key deployments stream via signed /stream Range proxy and skip TMD
     403,
   );
 });
+
+test('GET /items/:id/play?mode=stream forces signed Worker /stream even when R2 keys exist', async () => {
+  const env = createTestEnv();
+  const ctx = createCtx();
+  await env.MEDIA_BUCKET.put('movies/demo.mkv', new TextEncoder().encode('0123456789'));
+  const rSelf = await worker.fetch(
+    new Request('https://worker.test/admin/devices/self', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.ADMIN_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'TV' }),
+    }),
+    env,
+    ctx,
+  );
+  const { device_token: deviceToken } = await rSelf.json();
+  await env.DB.prepare(
+    "INSERT INTO items (id, kind, title, r2_key, status) VALUES ('m-stream', 'movie', 'Demo', 'movies/demo.mkv', 'ready')",
+  ).run();
+
+  // Default remains presigned R2 URL.
+  const rDefault = await worker.fetch(
+    new Request('https://worker.test/items/m-stream/play', {
+      headers: { Authorization: `Bearer ${deviceToken}` },
+    }),
+    env,
+    ctx,
+  );
+  const defaultBody = await rDefault.json();
+  assert.ok(new URL(defaultBody.url).hostname.endsWith('.r2.cloudflarestorage.com'));
+
+  // ?mode=stream returns signed Worker /stream URL with 6h TTL (> 3h film).
+  const rStream = await worker.fetch(
+    new Request('https://worker.test/items/m-stream/play?mode=stream', {
+      headers: { Authorization: `Bearer ${deviceToken}` },
+    }),
+    env,
+    ctx,
+  );
+  const streamBody = await rStream.json();
+  assert.equal(streamBody.ttl_s, 21600);
+  const streamUrl = new URL(streamBody.url);
+  assert.equal(streamUrl.origin, 'https://worker.test');
+  assert.equal(streamUrl.pathname, '/stream');
+  const exp = Number(streamUrl.searchParams.get('exp'));
+  assert.ok(exp - Math.floor(Date.now() / 1000) >= 21500);
+});

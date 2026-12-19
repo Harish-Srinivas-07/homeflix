@@ -91,6 +91,34 @@ export function buildR2ObjectEndpoint(env: Env, key: string): URL {
   );
 }
 
+export async function createSignedWorkerStreamUrl(
+  env: Env,
+  key: string,
+  expiresSeconds = 21600,
+  workerOrigin?: string,
+): Promise<{ url: string; expiresAt: string }> {
+  if (!isConfiguredValue(env.ADMIN_TOKEN) || !workerOrigin) {
+    throw new HttpError(
+      500,
+      'Configure ADMIN_TOKEN (for Worker streaming)',
+      'misconfigured',
+    );
+  }
+  const expiresAt = new Date(Date.now() + expiresSeconds * 1000).toISOString();
+  const normalizedKey = key.replace(/^\/+/, '');
+  const expUnixS = Math.floor(Date.now() / 1000) + expiresSeconds;
+  const sig = await computeStreamSignature(
+    env.ADMIN_TOKEN,
+    normalizedKey,
+    expUnixS,
+  );
+  const streamUrl = new URL('/stream', workerOrigin);
+  streamUrl.searchParams.set('key', normalizedKey);
+  streamUrl.searchParams.set('exp', String(expUnixS));
+  streamUrl.searchParams.set('sig', sig);
+  return { url: streamUrl.toString(), expiresAt };
+}
+
 export async function createPresignedR2GetUrl(
   env: Env,
   key: string,
@@ -119,18 +147,7 @@ export async function createPresignedR2GetUrl(
   }
 
   if (isConfiguredValue(env.ADMIN_TOKEN) && workerOrigin) {
-    const normalizedKey = key.replace(/^\/+/, '');
-    const expUnixS = Math.floor(Date.now() / 1000) + expiresSeconds;
-    const sig = await computeStreamSignature(
-      env.ADMIN_TOKEN,
-      normalizedKey,
-      expUnixS,
-    );
-    const streamUrl = new URL('/stream', workerOrigin);
-    streamUrl.searchParams.set('key', normalizedKey);
-    streamUrl.searchParams.set('exp', String(expUnixS));
-    streamUrl.searchParams.set('sig', sig);
-    return { url: streamUrl.toString(), expiresAt };
+    return createSignedWorkerStreamUrl(env, key, expiresSeconds, workerOrigin);
   }
 
   throw new HttpError(

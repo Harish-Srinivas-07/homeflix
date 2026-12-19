@@ -17,6 +17,7 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val SHARE_CHANNEL = "com.harish.homeflix/share"
         private const val UPDATER_CHANNEL = "com.harish.homeflix/updater"
+        private const val PLAYER_CHANNEL = "com.harish.homeflix/player"
     }
 
     private var pendingSharedText: String? = null
@@ -97,6 +98,49 @@ class MainActivity : FlutterActivity() {
                                 )
                             }
                         }
+                    }.start()
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        MethodChannel(messenger, PLAYER_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "prepareDiskCache" -> {
+                    Thread {
+                        try {
+                            val dir = File(cacheDir, "mpv_cache")
+                            if (dir.exists()) {
+                                dir.listFiles()?.forEach { it.deleteRecursively() }
+                            } else {
+                                dir.mkdirs()
+                            }
+                            val usableBytes = dir.usableSpace
+                            runOnUiThread {
+                                result.success(
+                                    mapOf(
+                                        "path" to dir.absolutePath,
+                                        "usableBytes" to usableBytes,
+                                    ),
+                                )
+                            }
+                        } catch (e: Exception) {
+                            runOnUiThread {
+                                result.success(null)
+                            }
+                        }
+                    }.start()
+                }
+                "clearDiskCache" -> {
+                    Thread {
+                        try {
+                            val dir = File(cacheDir, "mpv_cache")
+                            if (dir.exists()) {
+                                dir.listFiles()?.forEach { it.deleteRecursively() }
+                            }
+                        } catch (_: Exception) {
+                        }
+                        runOnUiThread { result.success(true) }
                     }.start()
                 }
                 else -> result.notImplemented()

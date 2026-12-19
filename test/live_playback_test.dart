@@ -57,6 +57,9 @@ class _LiveTestPlaybackEngine implements PlaybackEngine {
   @override
   bool get isPlaying => _playing;
 
+  @override
+  bool get prefersWorkerStream => false;
+
   void push({
     Duration? position,
     Duration? duration,
