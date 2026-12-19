@@ -119,26 +119,18 @@ jobs:
       - name: Clear Gradle cache
         run: rm -rf ~/.gradle/caches
 
-      - name: Build universal release APK
-        run: flutter build apk --release
+      - name: Build release APKs (ARM64 + ARM32)
+        run: flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64
 
-      - name: Save universal APK
+      - name: Save release APKs
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p dist
-          cp build/app/outputs/flutter-apk/app-release.apk \
-            "dist/Homeflix_${{ steps.version.outputs.version }}_universal.apk"
-
-      - name: Build common ARM64 release APK
-        run: flutter build apk --release --split-per-abi --target-platform android-arm64
-
-      - name: Save common APK
-        shell: bash
-        run: |
-          set -euo pipefail
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
             "dist/Homeflix_${{ steps.version.outputs.version }}_arm64-v8a.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk \
+            "dist/Homeflix_${{ steps.version.outputs.version }}_armeabi-v7a.apk"
           for APK in dist/*.apk; do
             test -s "$APK"
           done
