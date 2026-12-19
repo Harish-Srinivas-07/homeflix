@@ -1,0 +1,24 @@
+{
+  "name": "homeflix-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "build:test": "esbuild src/index.ts --bundle --format=esm --platform=neutral --outfile=dist/index.mjs",
+    "db:migrate:local": "wrangler d1 execute homeflix-db --local --file=./schema.sql",
+    "db:migrate:remote": "wrangler d1 execute homeflix-db --remote --file=./schema.sql",
+    "test": "npm run build:test && node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "aws4fetch": "^1.0.20"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260101.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.3",
+    "wrangler": "^4.0.0"
+  }
+}

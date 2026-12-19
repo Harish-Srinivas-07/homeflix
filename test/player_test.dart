@@ -1,0 +1,368 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:dpad/dpad.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:homeflix/core/api_client.dart';
+import 'package:homeflix/core/models.dart';
+import 'package:homeflix/core/player_config.dart';
+import 'package:homeflix/core/providers.dart';
+import 'package:homeflix/core/storage.dart';
+import 'package:homeflix/core/theme.dart';
+import 'package:homeflix/mobile/mobile_player_screen.dart';
+import 'package:homeflix/tv/tv_player_screen.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:media_kit/media_kit.dart';
+
+class _FakePlaybackEngine implements PlaybackEngine {
+  final _positionCtrl = StreamController<Duration>.broadcast();
+  final _durationCtrl = StreamController<Duration>.broadcast();
+  final _bufferCtrl = StreamController<Duration>.broadcast();
+  final _bufferingCtrl = StreamController<bool>.broadcast();
+  final _playingCtrl = StreamController<bool>.broadcast();
+  final _tracksCtrl = StreamController<Tracks>.broadcast();
+  final _trackCtrl = StreamController<Track>.broadcast();
+  final _errorCtrl = StreamController<String>.broadcast();
+
+  final List<({String url, Duration? start, bool play})> openCalls = [];
+  final List<Duration> seekCalls = [];
+  bool stopped = false;
+  bool disposed = false;
+  bool _playing = false;
+
+  @override
+  Stream<Duration> get positionStream => _positionCtrl.stream;
+  @override
+  Stream<Duration> get durationStream => _durationCtrl.stream;
+  @override
+  Stream<Duration> get bufferStream => _bufferCtrl.stream;
+  @override
+  Stream<bool> get bufferingStream => _bufferingCtrl.stream;
+  @override
+  Stream<bool> get playingStream => _playingCtrl.stream;
+  @override
+  Stream<Tracks> get tracksStream => _tracksCtrl.stream;
+  @override
+  Stream<Track> get trackStream => _trackCtrl.stream;
+  @override
+  Stream<String> get errorStream => _errorCtrl.stream;
+
+  @override
+  bool get isPlaying => _playing;
+
+  void emitState({
+    Duration? position,
+    Duration? duration,
+    Duration? buffer,
+    bool? buffering,
+    bool? playing,
+    String? error,
+  }) {
+    if (duration != null) _durationCtrl.add(duration);
+    if (position != null) _positionCtrl.add(position);
+    if (buffer != null) _bufferCtrl.add(buffer);
+    if (buffering != null) _bufferingCtrl.add(buffering);
+    if (playing != null) {
+      _playing = playing;
+      _playingCtrl.add(playing);
+    }
+    if (error != null) _errorCtrl.add(error);
+  }
+
+  @override
+  Future<void> open(String url, {Duration? start, bool play = true}) async {
+    openCalls.add((url: url, start: start, play: play));
+    _playing = play;
+    _playingCtrl.add(play);
+  }
+
+  @override
+  Future<void> seek(Duration position) async {
+    seekCalls.add(position);
+    _positionCtrl.add(position);
+  }
+
+  @override
+  Future<void> playOrPause() async {
+    _playing = !_playing;
+    _playingCtrl.add(_playing);
+  }
+
+  @override
+  Future<void> setAudioTrack(AudioTrack track) async {}
+
+  @override
+  Future<void> setSubtitleTrack(SubtitleTrack track) async {}
+
+  @override
+  Future<void> stop() async {
+    stopped = true;
+  }
+
+  @override
+  Future<void> dispose() async {
+    disposed = true;
+    await _positionCtrl.close();
+    await _durationCtrl.close();
+    await _bufferCtrl.close();
+    await _bufferingCtrl.close();
+    await _playingCtrl.close();
+    await _tracksCtrl.close();
+    await _trackCtrl.close();
+    await _errorCtrl.close();
+  }
+
+  @override
+  Widget buildVideo({BoxFit fit = BoxFit.contain}) {
+    return const ColoredBox(color: Colors.black);
+  }
+}
+
+class _StubAdapter implements HttpClientAdapter {
+  _StubAdapter(this.handler);
+
+  final Future<ResponseBody> Function(RequestOptions options) handler;
+
+  @override
+  void close({bool force = false}) {}
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) =>
+      handler(options);
+}
+
+class _FakeTvCreds extends TvCredentialsNotifier {
+  @override
+  Future<TvCredentials> build() async => const TvCredentials(
+        workerUrl: 'https://mock-worker.local',
+        deviceToken: 'tv-token',
+        deviceId: 'dev-tv',
+      );
+}
+
+void main() {
+  const sampleMovie = MediaItem(
+    id: 'm1',
+    kind: ItemKind.movie,
+    title: 'Big Buck Bunny',
+    status: ItemStatus.ready,
+    createdAt: '2026-12-18',
+    durationS: 600,
+    positionS: 120,
+  );
+
+  testWidgets(
+      'TvPlayerScreen opens presigned R2 URL, tracks buffer, recovers from 403, and obeys D-pad controls',
+      (tester) async {
+    var playRequests = 0;
+    final savedPositions = <int>[];
+    final engine = _FakePlaybackEngine();
+
+    final dio = Dio(BaseOptions(baseUrl: 'https://mock-worker.local'));
+    dio.httpClientAdapter = _StubAdapter((options) async {
+      if (options.path == '/items/m1/play') {
+        playRequests++;
+        return ResponseBody.fromString(
+          jsonEncode({
+            'item_id': 'm1',
+            'url':
+                'https://acc.r2.cloudflarestorage.com/homeflix-media/movies/m1.mp4?v=$playRequests',
+            'expires_at': '2026-12-18T18:00:00Z',
+            'ttl_s': 21600,
+            'position_s': 120,
+          }),
+          200,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
+        );
+      }
+      if (options.path == '/items/m1/progress') {
+        final data = options.data as Map<String, dynamic>;
+        savedPositions.add((data['position_s'] as num).toInt());
+        return ResponseBody.fromString(
+          jsonEncode({'saved': true}),
+          200,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
+        );
+      }
+      return ResponseBody.fromString('{}', 404);
+    });
+
+    final client = HomeflixApiClient(
+      baseUrl: 'https://mock-worker.local',
+      dio: dio,
+      deviceToken: 'tv-token',
+    );
+
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          tvCredentialsProvider.overrideWith(_FakeTvCreds.new),
+          tvApiClientProvider.overrideWithValue(client),
+          playbackEngineFactoryProvider.overrideWithValue(() => engine),
+        ],
+        child: MaterialApp(
+          theme: HomeflixTheme.dark(isTv: true),
+          builder: Dpad.wrap(),
+          home: const TvPlayerScreen(item: sampleMovie),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+
+    // 1. Opened presigned R2 URL directly at saved resume point (120 s)
+    expect(playRequests, 1);
+    expect(engine.openCalls.length, 1);
+    expect(engine.openCalls.first.url, contains('movies/m1.mp4?v=1'));
+    expect(engine.openCalls.first.start, const Duration(seconds: 120));
+
+    // 2. Buffer stream & buffering indicator update cleanly
+    engine.emitState(
+      duration: const Duration(seconds: 600),
+      position: const Duration(seconds: 120),
+      buffer: const Duration(seconds: 145),
+      buffering: false,
+      playing: true,
+    );
+    await tester.pump();
+    expect(find.text('Buffer +25s'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+
+    // Trigger buffering spinner when Wi-Fi stalls
+    engine.emitState(buffering: true);
+    await tester.pump();
+    expect(find.text('Buffering...'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    engine.emitState(buffering: false);
+    await tester.pump();
+
+    // 3. Back hides overlay first without exiting
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.text('Pause'), findsNothing);
+    expect(find.byType(TvPlayerScreen), findsOneWidget);
+
+    // 4. Hidden-overlay Right tap skips +10s
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(engine.seekCalls.last, const Duration(seconds: 130));
+    expect(find.text('+10s'), findsWidgets);
+
+    // 5. 403 URL expiry auto-refreshes presigned URL and resumes at current position
+    engine.emitState(
+      position: const Duration(seconds: 240),
+      error: 'tcp: HTTP 403 Forbidden',
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(playRequests, 2);
+    expect(engine.openCalls.length, 2);
+    expect(engine.openCalls.last.url, contains('movies/m1.mp4?v=2'));
+    expect(engine.openCalls.last.start, const Duration(seconds: 240));
+
+    // Dispose cleans up engine & stops stream immediately
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(engine.stopped, true);
+    expect(engine.disposed, true);
+    expect(savedPositions, contains(240));
+  });
+
+  testWidgets('MobilePlayerScreen opens stream, tracks buffer, and saves progress',
+      (tester) async {
+    final savedPositions = <int>[];
+    final engine = _FakePlaybackEngine();
+
+    final dio = Dio(BaseOptions(baseUrl: 'https://mock-worker.local'));
+    dio.httpClientAdapter = _StubAdapter((options) async {
+      if (options.path == '/items/m1/play') {
+        return ResponseBody.fromString(
+          jsonEncode({
+            'item_id': 'm1',
+            'url': 'https://acc.r2.cloudflarestorage.com/homeflix-media/movies/m1.mp4',
+            'expires_at': '2026-12-18T18:00:00Z',
+            'ttl_s': 21600,
+            'position_s': 45,
+          }),
+          200,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
+        );
+      }
+      if (options.path == '/items/m1/progress') {
+        final data = options.data as Map<String, dynamic>;
+        savedPositions.add((data['position_s'] as num).toInt());
+        return ResponseBody.fromString(
+          jsonEncode({'saved': true}),
+          200,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
+        );
+      }
+      return ResponseBody.fromString('{}', 404);
+    });
+
+    final client = HomeflixApiClient(
+      baseUrl: 'https://mock-worker.local',
+      dio: dio,
+      deviceToken: 'tv-token',
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          tvCredentialsProvider.overrideWith(_FakeTvCreds.new),
+          tvApiClientProvider.overrideWithValue(client),
+          playbackEngineFactoryProvider.overrideWithValue(() => engine),
+        ],
+        child: MaterialApp(
+          theme: HomeflixTheme.dark(),
+          home: const MobilePlayerScreen(item: sampleMovie),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+
+    expect(engine.openCalls.length, 1);
+    expect(engine.openCalls.first.start, const Duration(seconds: 45));
+
+    engine.emitState(
+      duration: const Duration(seconds: 600),
+      position: const Duration(seconds: 45),
+      buffer: const Duration(seconds: 70),
+      buffering: false,
+      playing: true,
+    );
+    await tester.pump();
+
+    await tester.tap(find.byIcon(LucideIcons.rotateCw));
+    await tester.pump();
+    expect(engine.seekCalls.last, const Duration(seconds: 55));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(engine.stopped, true);
+    expect(engine.disposed, true);
+    expect(savedPositions, contains(55));
+  });
+}

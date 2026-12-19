@@ -1,0 +1,7 @@
+# Copy to worker/.dev.vars for local `wrangler dev`,
+# and configure in production with `wrangler secret put <NAME>`.
+ADMIN_TOKEN=replace-with-strong-random-admin-secret
+TMDB_API_KEY=replace-with-tmdb-v3-api-key
+R2_ACCESS_KEY_ID=replace-with-r2-s3-access-key-id
+R2_SECRET_ACCESS_KEY=replace-with-r2-s3-secret-access-key
+R2_ACCOUNT_ID=replace-with-cloudflare-account-id

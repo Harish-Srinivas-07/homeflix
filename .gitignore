@@ -1,0 +1,51 @@
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.build/
+.buildlog/
+.history
+.svn/
+.swiftpm/
+migrate_working_dir/
+
+# IntelliJ / VS Code
+*.iml
+*.ipr
+*.iws
+.idea/
+.vscode/
+
+# Flutter / Dart
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+coverage/
+
+# Android generated/local files (supplements android/.gitignore)
+android/.gradle/
+android/.kotlin/
+android/local.properties
+*.jks
+*.keystore
+key.properties
+
+# Secrets & local env
+.env
+.env.*
+!.env.example
+lib/env.dart
+worker/.dev.vars
+
+# Cloudflare Worker / Node
+worker/node_modules/
+worker/.wrangler/
+worker/dist/
