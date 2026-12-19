@@ -55,6 +55,19 @@ class TvCredentialsNotifier extends AsyncNotifier<TvCredentials> {
     return ref.read(secureStorageProvider).readTvCredentials();
   }
 
+  Future<void> setWorkerUrl(String workerUrl) async {
+    final normalized = workerUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    await ref.read(secureStorageProvider).saveTvWorkerUrl(normalized);
+    final current = state.value;
+    state = AsyncData(
+      TvCredentials(
+        workerUrl: normalized,
+        deviceToken: current?.deviceToken,
+        deviceId: current?.deviceId,
+      ),
+    );
+  }
+
   Future<void> setPaired({
     required String workerUrl,
     required String deviceToken,
@@ -90,7 +103,7 @@ final tvCredentialsProvider =
 
 final tvApiClientProvider = Provider<HomeflixApiClient?>((ref) {
   final creds = ref.watch(tvCredentialsProvider).value;
-  if (creds == null || creds.workerUrl.isEmpty) return null;
+  if (creds == null || !creds.hasWorkerUrl) return null;
   return HomeflixApiClient(
     baseUrl: creds.workerUrl,
     deviceToken: creds.deviceToken,

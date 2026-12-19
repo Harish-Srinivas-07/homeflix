@@ -6,10 +6,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../core/config.dart';
 import '../core/models.dart';
 import '../core/providers.dart';
+import '../core/storage.dart';
 import '../core/theme.dart';
-import '../env.dart';
+import 'tv_setup_server.dart';
 import 'tv_widgets.dart';
 
 class TvPairingScreen extends ConsumerStatefulWidget {
@@ -21,6 +23,8 @@ class TvPairingScreen extends ConsumerStatefulWidget {
 
 class _TvPairingScreenState extends ConsumerState<TvPairingScreen> {
   PairingStartResponse? _session;
+  TvSetupServer? _setupServer;
+  bool _needsServerSetup = false;
   String? _error;
   bool _loading = true;
   Timer? _pollTimer;
@@ -28,18 +32,81 @@ class _TvPairingScreenState extends ConsumerState<TvPairingScreen> {
   @override
   void initState() {
     super.initState();
-    _startPairing();
+    _initFlow();
   }
 
   @override
   void dispose() {
     _pollTimer?.cancel();
+    unawaited(_setupServer?.stop() ?? Future.value());
     super.dispose();
+  }
+
+  Future<void> _initFlow() async {
+    TvCredentials? creds;
+    try {
+      creds = ref.read(tvCredentialsProvider).value ??
+          await ref.read(tvCredentialsProvider.future);
+    } catch (_) {
+      creds = null;
+    }
+    if (!mounted) return;
+    final hasClient = ref.read(tvApiClientProvider) != null;
+    if ((creds != null && creds.hasWorkerUrl) || hasClient) {
+      await _startPairing();
+    } else {
+      await _startServerSetup();
+    }
+  }
+
+  Future<void> _startServerSetup() async {
+    _pollTimer?.cancel();
+    await _setupServer?.stop();
+    _setupServer = null;
+    if (!mounted) return;
+    setState(() {
+      _needsServerSetup = true;
+      _loading = true;
+      _error = null;
+      _session = null;
+    });
+
+    try {
+      final server = await TvSetupServer.start(
+        onConfigured: (workerUrl) {
+          unawaited(_onWorkerConfigured(workerUrl));
+        },
+      );
+      if (!mounted) {
+        await server.stop();
+        return;
+      }
+      setState(() {
+        _setupServer = server;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'Could not start TV setup server: $e';
+      });
+    }
+  }
+
+  Future<void> _onWorkerConfigured(String workerUrl) async {
+    await ref.read(tvCredentialsProvider.notifier).setWorkerUrl(workerUrl);
+    if (!mounted) return;
+    await _startPairing();
   }
 
   Future<void> _startPairing() async {
     _pollTimer?.cancel();
+    await _setupServer?.stop();
+    _setupServer = null;
+    if (!mounted) return;
     setState(() {
+      _needsServerSetup = false;
       _loading = true;
       _error = null;
       _session = null;
@@ -47,10 +114,7 @@ class _TvPairingScreenState extends ConsumerState<TvPairingScreen> {
 
     final client = ref.read(tvApiClientProvider);
     if (client == null) {
-      setState(() {
-        _loading = false;
-        _error = 'Worker URL is not configured in env.dart.';
-      });
+      await _startServerSetup();
       return;
     }
 
@@ -62,7 +126,7 @@ class _TvPairingScreenState extends ConsumerState<TvPairingScreen> {
         _loading = false;
       });
       _pollTimer = Timer.periodic(
-        Env.pairingPollInterval,
+        AppConfig.pairingPollInterval,
         (_) => _pollStatus(),
       );
     } catch (e) {
@@ -108,7 +172,8 @@ class _TvPairingScreenState extends ConsumerState<TvPairingScreen> {
   @override
   Widget build(BuildContext context) {
     final creds = ref.watch(tvCredentialsProvider).value;
-    final workerUrl = creds?.workerUrl ?? Env.workerBaseUrl;
+    final workerUrl = creds?.workerUrl ?? AppConfig.workerBaseUrl;
+    final setupUrl = _setupServer?.setupUrl;
 
     return TvExitGuard(
       child: Scaffold(
@@ -126,18 +191,20 @@ class _TvPairingScreenState extends ConsumerState<TvPairingScreen> {
                     children: [
                       const HomeflixWordmark(fontSize: 32),
                       const SizedBox(height: 20),
-                      const Text(
-                        'Pair this TV',
-                        style: TextStyle(
+                      Text(
+                        _needsServerSetup ? 'Connect your server' : 'Pair this TV',
+                        style: const TextStyle(
                           fontSize: 34,
                           fontWeight: FontWeight.w800,
                           color: HomeflixColors.textPrimary,
                         ),
                       ),
                       const SizedBox(height: 12),
-                      const Text(
-                        'Open Homeflix Admin on your phone, go to TVs, and scan this QR code or enter the 6-digit code.',
-                        style: TextStyle(
+                      Text(
+                        _needsServerSetup
+                            ? 'Scan this QR code with your phone camera or the HomeFlix Admin scanner on the same Wi-Fi to send your Cloudflare Worker URL.'
+                            : 'Open HomeFlix Admin on your phone, go to TVs, and scan this QR code or enter the 6-digit code.',
+                        style: const TextStyle(
                           fontSize: 16,
                           color: HomeflixColors.textSecondary,
                           height: 1.5,
@@ -145,9 +212,9 @@ class _TvPairingScreenState extends ConsumerState<TvPairingScreen> {
                       ),
                       const SizedBox(height: 28),
                       if (_loading)
-                        const Row(
+                        Row(
                           children: [
-                            SizedBox(
+                            const SizedBox(
                               width: 24,
                               height: 24,
                               child: CircularProgressIndicator(
@@ -155,8 +222,12 @@ class _TvPairingScreenState extends ConsumerState<TvPairingScreen> {
                                 color: HomeflixColors.accent,
                               ),
                             ),
-                            SizedBox(width: 14),
-                            Text('Requesting pairing code...'),
+                            const SizedBox(width: 14),
+                            Text(
+                              _needsServerSetup
+                                  ? 'Starting local setup link...'
+                                  : 'Requesting pairing code...',
+                            ),
                           ],
                         )
                       else if (_error != null)
@@ -173,10 +244,40 @@ class _TvPairingScreenState extends ConsumerState<TvPairingScreen> {
                               icon: LucideIcons.refreshCw,
                               brandAccent: true,
                               autofocus: true,
-                              onSelect: _startPairing,
+                              onSelect: _needsServerSetup
+                                  ? _startServerSetup
+                                  : _startPairing,
                             ),
                           ],
                         )
+                      else if (_needsServerSetup && setupUrl != null) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 14,
+                          ),
+                          decoration: BoxDecoration(
+                            color: HomeflixColors.surface,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: HomeflixColors.divider),
+                          ),
+                          child: Text(
+                            setupUrl,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              color: HomeflixColors.textPrimary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        TvActionButton(
+                          label: 'New link',
+                          icon: LucideIcons.refreshCw,
+                          autofocus: true,
+                          onSelect: _startServerSetup,
+                        ),
+                      ]
                       else if (_session != null) ...[
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -210,7 +311,20 @@ class _TvPairingScreenState extends ConsumerState<TvPairingScreen> {
                   ),
                 ),
                 const SizedBox(width: 48),
-                if (_session != null)
+                if (_needsServerSetup && setupUrl != null)
+                  Container(
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: QrImageView(
+                      data: setupUrl,
+                      size: 230,
+                      backgroundColor: Colors.white,
+                    ),
+                  )
+                else if (_session != null)
                   Container(
                     padding: const EdgeInsets.all(20),
                     decoration: BoxDecoration(

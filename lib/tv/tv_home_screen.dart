@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../core/about_screen.dart';
 import '../core/api_client.dart';
 import '../core/models.dart';
 import '../core/providers.dart';
@@ -166,7 +167,7 @@ class _TvHomeScreenState extends ConsumerState<TvHomeScreen> {
           else if (items.isEmpty)
             const Center(
               child: Text(
-                'No videos yet. Add videos from Homeflix on your phone.',
+                'No videos yet. Add videos from HomeFlix on your phone.',
                 style: TextStyle(
                   fontSize: 18,
                   color: HomeflixColors.textSecondary,
@@ -270,6 +271,16 @@ class _TvHomeScreenState extends ConsumerState<TvHomeScreen> {
                       icon: LucideIcons.refreshCw,
                       label: 'Refresh',
                       onSelect: _loadLibrary,
+                    ),
+                    const SizedBox(width: 8),
+                    _NavIconButton(
+                      icon: LucideIcons.info,
+                      label: 'About',
+                      onSelect: () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => const AboutScreen(isTv: true),
+                        ),
+                      ),
                     ),
                   ],
                 ),

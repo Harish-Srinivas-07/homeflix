@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -8,6 +9,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import '../core/models.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
+import '../tv/tv_setup_server.dart';
 
 class AdminTvsScreen extends ConsumerStatefulWidget {
   const AdminTvsScreen({super.key});
@@ -93,11 +95,64 @@ class _AdminTvsScreenState extends ConsumerState<AdminTvsScreen> {
     }
   }
 
+  Future<void> _sendWorkerUrlToTv(
+    ({Uri endpoint, String token}) target,
+  ) async {
+    final creds = ref.read(adminCredentialsProvider).value;
+    if (creds == null || creds.workerUrl.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Configure your Worker URL in Setup first.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _claiming = true);
+    try {
+      final dio = Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 8),
+          receiveTimeout: const Duration(seconds: 8),
+        ),
+      );
+      await dio.post<dynamic>(
+        target.endpoint.toString(),
+        data: {
+          'token': target.token,
+          'worker_url': creds.workerUrl,
+        },
+      );
+      if (!mounted) return;
+      setState(() => _claiming = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Worker URL sent to TV. Now scan the TV pairing QR to approve.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _claiming = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not send Worker URL to TV: $e')),
+      );
+    }
+  }
+
   Future<void> _scanQr() async {
     final scanned = await Navigator.of(context).push<String>(
       MaterialPageRoute(builder: (_) => const _QrScannerPage()),
     );
     if (scanned == null || scanned.isEmpty) return;
+
+    final setupTarget = TvSetupServer.parseSetupQr(scanned);
+    if (setupTarget != null) {
+      await _sendWorkerUrlToTv(setupTarget);
+      return;
+    }
 
     var code = scanned;
     try {

@@ -18,7 +18,7 @@ import 'package:homeflix/core/providers.dart';
 import 'package:homeflix/core/share_intent.dart';
 import 'package:homeflix/core/storage.dart';
 import 'package:homeflix/core/theme.dart';
-import 'package:homeflix/env.dart';
+import 'package:homeflix/core/config.dart';
 import 'package:homeflix/main.dart';
 import 'package:homeflix/mobile/mobile_details_screen.dart';
 import 'package:homeflix/mobile/mobile_search_screen.dart';
@@ -264,15 +264,15 @@ HomeflixApiClient _buildMockClient() {
 }
 
 void main() {
-  test('Env holds centralized config and applicationId com.harish.homeflix',
+  test('AppConfig holds centralized config and applicationId com.harish.homeflix',
       () {
-    expect(Env.appName, 'Homeflix');
-    expect(Env.applicationId, 'com.harish.homeflix');
-    expect(Env.playerBufferSizeBytes, 24 * 1024 * 1024);
-    expect(Env.playerBackBufferSizeBytes, 4 * 1024 * 1024);
-    expect(Env.playerReadaheadSeconds, 25);
-    expect(Env.progressSaveInterval.inSeconds, 15);
-    expect(Env.pairingPollInterval.inSeconds, 2);
+    expect(AppConfig.appName, 'HomeFlix');
+    expect(AppConfig.applicationId, 'com.harish.homeflix');
+    expect(AppConfig.playerBufferSizeBytes, 24 * 1024 * 1024);
+    expect(AppConfig.playerBackBufferSizeBytes, 4 * 1024 * 1024);
+    expect(AppConfig.playerReadaheadSeconds, 25);
+    expect(AppConfig.progressSaveInterval.inSeconds, 15);
+    expect(AppConfig.pairingPollInterval.inSeconds, 2);
     expect(HomeflixTheme.dark().textTheme.bodyLarge?.fontFamily, 'Manrope');
     expect(HomeflixColors.accent, const Color(0xFFE50914));
   });
@@ -355,13 +355,13 @@ void main() {
     // Verify Back on root TV Home opens Quit/Cancel dialog and Cancel dismisses it
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
-    expect(find.text('Quit Homeflix?'), findsOneWidget);
+    expect(find.text('Quit HomeFlix?'), findsOneWidget);
     expect(find.text('Cancel'), findsOneWidget);
     expect(find.text('Quit'), findsOneWidget);
 
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
-    expect(find.text('Quit Homeflix?'), findsNothing);
+    expect(find.text('Quit HomeFlix?'), findsNothing);
   });
 
   testWidgets('HomeflixApp renders MobileShell on Phone with Watch + Admin',

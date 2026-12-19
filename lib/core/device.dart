@@ -20,7 +20,7 @@ Future<DeviceFormFactor> detectDeviceFormFactor() async {
   if (kIsWeb || !Platform.isAndroid) {
     return const DeviceFormFactor(
       isTv: false,
-      deviceName: 'Homeflix Device',
+      deviceName: 'HomeFlix Device',
       hasLeanbackFeature: false,
     );
   }

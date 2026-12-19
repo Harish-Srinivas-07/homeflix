@@ -28,6 +28,7 @@ migrate_working_dir/
 .pub-cache/
 .pub/
 /build/
+/dist/
 coverage/
 
 # Android generated/local files (supplements android/.gitignore)
@@ -42,8 +43,10 @@ key.properties
 .env
 .env.*
 !.env.example
+config.env.json
 lib/env.dart
 worker/.dev.vars
+worker/wrangler.local.jsonc
 
 # Cloudflare Worker / Node
 worker/node_modules/

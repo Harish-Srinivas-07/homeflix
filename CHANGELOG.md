@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.7
+- **1-Click Self-Hosted Setup:** Added Deploy to Cloudflare support with auto-initialized D1 schema, optional `TMDB_API_KEY`, and signed Worker `/stream` HTTP Range fallback (no R2 S3 API keys required).
+- **Reverse QR TV Setup:** Unconfigured TV builds serve a one-time token-protected LAN setup page so phones can send the Cloudflare Worker URL via camera or the Admin QR scanner.
+- **TV Remote & Focus Fixes:** Fixed `TvExitGuard` Quit/Cancel instant-dismiss race on Android TV Back, added TV-friendly dialog buttons for the updater, made the `Audio & Subtitles` side panel fully D-pad navigable, and fixed `TvSearchScreen` keyboard focus.
+- **Player Peek-Seek Polish:** Enlarged the scrub thumb & floating timestamp bubble, added a smooth duration-aware hold-to-scrub ramp with offset badge, accumulated rapid `±10s` taps, and prevented position rubber-banding.
+- **Branding & About:** Updated UI branding to `HomeFlix` across app screens, added an About screen on Phone and TV with manual **Check for updates**, repository details, and developer links.
+- **Docs & Public Repo:** Added GNU GPL v3.0 `LICENSE`, removed hardcoded Cloudflare IDs and legacy env templates, updated `README.md` / `docs/setup.md`, and refreshed screenshots.
+
+## 1.0.6
+- **TV-Only APK:** Added dedicated lean TV build (`lib/main_tv.dart`) with ABI-aware updater asset selection.
+
 ## 1.0.5
 - **Updater Progress Bar:** Replaced `ota_update` downloader with streamed HTTP download using GitHub asset size as fallback so the progress bar shows real `%` and `MB` downloaded with a `Cancel` button.
 - **Native Installer:** Added native SHA-256 verification and Android installer launch via `com.harish.homeflix/updater` in `MainActivity.kt`.

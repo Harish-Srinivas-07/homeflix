@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../core/about_screen.dart';
 import '../core/api_client.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
@@ -192,6 +193,27 @@ class _AdminSetupScreenState extends ConsumerState<AdminSetupScreen> {
             ),
           ),
         ],
+        const SizedBox(height: 28),
+        Card(
+          child: ListTile(
+            leading: const Icon(
+              LucideIcons.info,
+              color: HomeflixColors.textSecondary,
+            ),
+            title: const Text('About HomeFlix'),
+            subtitle: const Text('Check for updates, repository & developer info'),
+            trailing: const Icon(
+              LucideIcons.chevronRight,
+              size: 18,
+              color: HomeflixColors.textMuted,
+            ),
+            onTap: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => const AboutScreen(isTv: false),
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }

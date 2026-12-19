@@ -128,7 +128,7 @@ class MainActivity : FlutterActivity() {
             startActivity(settingsIntent)
             result.error(
                 "PERMISSION_REQUIRED",
-                "Allow 'Install unknown apps' for Homeflix, then tap Update again.",
+                "Allow 'Install unknown apps' for HomeFlix, then tap Update again.",
                 null,
             )
             return

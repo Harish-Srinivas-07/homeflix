@@ -1168,3 +1168,122 @@ test('DELETE /admin/devices/:id only deletes revoked devices', async () => {
   );
   assert.equal(missingDel.status, 404);
 });
+
+test('Zero-R2-key deployments stream via signed /stream Range proxy and skip TMDB cleanly', async () => {
+  const bytes = new TextEncoder().encode('0123456789abcdef');
+  const objects = new Map([
+    [
+      'movies/demo.mp4',
+      {
+        size: bytes.length,
+        httpEtag: '"demo-etag"',
+        httpMetadata: { contentType: 'video/mp4' },
+        bytes,
+      },
+    ],
+  ]);
+
+  const env = {
+    DB: createMockD1(),
+    PAIR_KV: { async get() { return null; }, async put() {}, async delete() {} },
+    MEDIA_BUCKET: {
+      async head(key) {
+        const obj = objects.get(key);
+        return obj
+          ? { size: obj.size, httpEtag: obj.httpEtag, httpMetadata: obj.httpMetadata }
+          : null;
+      },
+      async get(key, opts) {
+        const obj = objects.get(key);
+        if (!obj) return null;
+        if (opts?.range) {
+          const slice = obj.bytes.slice(
+            opts.range.offset,
+            opts.range.offset + opts.range.length,
+          );
+          return { body: slice, size: obj.size, httpMetadata: obj.httpMetadata };
+        }
+        return { body: obj.bytes, size: obj.size, httpMetadata: obj.httpMetadata };
+      },
+    },
+    ADMIN_TOKEN: 'strong-admin-token-for-test',
+  };
+  const ctx = { waitUntil() {} };
+
+  // 1. Missing TMDB_API_KEY returns empty results instead of 500
+  const rTmdb = await worker.fetch(
+    new Request('https://worker.test/admin/tmdb/search?q=Interstellar', {
+      headers: { Authorization: `Bearer ${env.ADMIN_TOKEN}` },
+    }),
+    env,
+    ctx,
+  );
+  assert.equal(rTmdb.status, 200);
+  const tmdbBody = await rTmdb.json();
+  assert.deepEqual(tmdbBody.results, []);
+  assert.equal(tmdbBody.tmdb_configured, false);
+
+  // 2. Register self device and seed a ready movie
+  const rSelf = await worker.fetch(
+    new Request('https://worker.test/admin/devices/self', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.ADMIN_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'Test Phone' }),
+    }),
+    env,
+    ctx,
+  );
+  const { device_token: deviceToken } = await rSelf.json();
+  await env.DB.prepare(
+    "INSERT INTO items (id, kind, title, r2_key, status) VALUES ('demo-1', 'movie', 'Demo', 'movies/demo.mp4', 'ready')",
+  ).run();
+
+  // 3. /items/:id/play returns signed Worker /stream URL (no R2 S3 keys!)
+  const rPlay = await worker.fetch(
+    new Request('https://worker.test/items/demo-1/play', {
+      headers: { Authorization: `Bearer ${deviceToken}` },
+    }),
+    env,
+    ctx,
+  );
+  assert.equal(rPlay.status, 200);
+  const playBody = await rPlay.json();
+  const streamUrl = new URL(playBody.url);
+  assert.equal(streamUrl.origin, 'https://worker.test');
+  assert.equal(streamUrl.pathname, '/stream');
+  assert.equal(streamUrl.searchParams.get('key'), 'movies/demo.mp4');
+
+  // 4. Ranged GET returns 206 Partial Content with exact bytes
+  const rRange = await worker.fetch(
+    new Request(streamUrl.toString(), { headers: { Range: 'bytes=4-9' } }),
+    env,
+    ctx,
+  );
+  assert.equal(rRange.status, 206);
+  assert.equal(rRange.headers.get('content-range'), 'bytes 4-9/16');
+  assert.equal(rRange.headers.get('accept-ranges'), 'bytes');
+  assert.equal(await rRange.text(), '456789');
+
+  // 5. Full GET returns 200 with all bytes
+  const rFull = await worker.fetch(new Request(streamUrl.toString()), env, ctx);
+  assert.equal(rFull.status, 200);
+  assert.equal(await rFull.text(), '0123456789abcdef');
+
+  // 6. Tampered signature and path traversal return 403
+  const badSig = new URL(streamUrl.toString());
+  badSig.searchParams.set('sig', '0'.repeat(64));
+  assert.equal(
+    (await worker.fetch(new Request(badSig.toString()), env, ctx)).status,
+    403,
+  );
+
+  const traversal = new URL(streamUrl.toString());
+  traversal.searchParams.set('key', '../secret');
+  assert.equal(
+    (await worker.fetch(new Request(traversal.toString()), env, ctx)).status,
+    403,
+  );
+});

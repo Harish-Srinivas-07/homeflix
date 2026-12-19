@@ -20,6 +20,7 @@ class TvSearchScreen extends ConsumerStatefulWidget {
 
 class _TvSearchScreenState extends ConsumerState<TvSearchScreen> {
   final _controller = TextEditingController();
+  final _searchFocus = FocusNode(debugLabel: 'tv_search_input');
   Timer? _debounce;
   List<MediaItem> _results = const [];
   bool _loading = false;
@@ -35,6 +36,7 @@ class _TvSearchScreenState extends ConsumerState<TvSearchScreen> {
   void dispose() {
     _debounce?.cancel();
     _controller.dispose();
+    _searchFocus.dispose();
     super.dispose();
   }
 
@@ -89,10 +91,14 @@ class _TvSearchScreenState extends ConsumerState<TvSearchScreen> {
                   child: DpadFocusable(
                     autofocus: true,
                     excludeChildFocus: false,
+                    onSelect: () => _searchFocus.requestFocus(),
                     effects: tvFocusEffects(radius: 10, scale: 1.01),
                     child: TextField(
+                      focusNode: _searchFocus,
                       controller: _controller,
                       onChanged: _onChanged,
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: (value) => _runSearch(value),
                       style: const TextStyle(
                         fontSize: 18,
                         color: HomeflixColors.textPrimary,
@@ -116,9 +122,21 @@ class _TvSearchScreenState extends ConsumerState<TvSearchScreen> {
             else if (_error != null)
               Expanded(
                 child: Center(
-                  child: Text(
-                    _error!,
-                    style: const TextStyle(color: HomeflixColors.accent),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _error!,
+                        style: const TextStyle(color: HomeflixColors.accent),
+                      ),
+                      const SizedBox(height: 16),
+                      TvActionButton(
+                        label: 'Retry',
+                        icon: LucideIcons.refreshCw,
+                        primary: true,
+                        onSelect: () => _runSearch(_controller.text),
+                      ),
+                    ],
                   ),
                 ),
               )

@@ -6,7 +6,7 @@ import 'package:media_kit/media_kit.dart';
 import '../core/api_client.dart';
 import '../core/models.dart';
 import '../core/player_config.dart';
-import '../env.dart';
+import '../core/config.dart';
 
 class PlayerController extends ChangeNotifier {
   PlayerController({
@@ -90,7 +90,7 @@ class PlayerController extends ChangeNotifier {
       );
       _progressTimer?.cancel();
       _progressTimer = Timer.periodic(
-        Env.progressSaveInterval,
+        AppConfig.progressSaveInterval,
         (_) => saveProgress(),
       );
     } catch (e) {

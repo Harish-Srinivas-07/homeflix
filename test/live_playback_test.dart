@@ -323,12 +323,13 @@ void main() {
       await tester.pump();
       await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();
-      expect(engine.seekHistory.last, const Duration(seconds: 25));
+      // 52s trailer uses gentle 5s scrub steps (5s + 5s = 10s).
+      expect(engine.seekHistory.last, const Duration(seconds: 10));
 
       // Exit player and verify progress saved
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 20));
-      expect(savedPositions, contains(25));
+      expect(savedPositions, contains(10));
     },
   );
 }

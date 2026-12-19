@@ -35,14 +35,21 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   late final bool isTv;
   final _root = FocusNode(debugLabel: 'player_root');
   final _playFocus = FocusNode(debugLabel: 'player_play');
+  final _barFocus = FocusNode(debugLabel: 'player_bar');
 
   bool overlay = true;
   bool panelOpen = false;
   bool panelAudio = true;
-  Timer? _hide, _badgeTimer;
+  Timer? _hide, _badgeTimer, _skipAccumTimer, _pendingSeekTimer;
   bool scrubbing = false;
+  bool _barScrubbing = false;
+  DateTime? _scrubStartedAt;
+  DateTime? _lastScrubStepAt;
+  Duration scrubStartPos = Duration.zero;
   Duration scrubTarget = Duration.zero;
-  int scrubStep = 10;
+  Duration? _skipAccumTarget;
+  int _skipAccumDelta = 0;
+  Duration? _pendingSeekTarget;
   Duration? dragPos;
   String? badge;
   double _tapX = 0;
@@ -58,6 +65,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       episodes: widget.seriesEpisodes,
     )
       ..addListener(() {
+        final pending = _pendingSeekTarget;
+        if (pending != null &&
+            (c.position - pending).abs() <= const Duration(seconds: 2)) {
+          _pendingSeekTarget = null;
+          _pendingSeekTimer?.cancel();
+        }
         if (mounted) setState(() {});
       })
       ..start(startS: widget.overrideStartPositionS);
@@ -101,9 +114,61 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     });
   }
 
+  Duration _clampSeek(Duration target) {
+    final maxMs = c.duration.inMilliseconds;
+    final clamped = target.inMilliseconds.clamp(0, maxMs > 0 ? maxMs : 1 << 30);
+    return Duration(milliseconds: clamped);
+  }
+
+  /// Duration-aware, time-based scrub step so short clips scrub precisely and
+  /// long movies ramp smoothly without flying minutes past in one second.
+  int _scrubStepSeconds(Duration elapsed) {
+    final totalS = c.duration.inSeconds;
+    if (totalS > 0 && totalS <= 180) {
+      return elapsed.inMilliseconds >= 1500 ? 10 : 5;
+    }
+    if (totalS > 0 && totalS <= 1200) {
+      if (elapsed.inMilliseconds >= 2500) return 20;
+      if (elapsed.inMilliseconds >= 1000) return 15;
+      return 10;
+    }
+    if (elapsed.inMilliseconds >= 4500) return 60;
+    if (elapsed.inMilliseconds >= 2500) return 30;
+    if (elapsed.inMilliseconds >= 1000) return 15;
+    return 10;
+  }
+
+  void _setPendingSeek(Duration target) {
+    _pendingSeekTarget = target;
+    _pendingSeekTimer?.cancel();
+    _pendingSeekTimer = Timer(const Duration(milliseconds: 1600), () {
+      if (mounted && _pendingSeekTarget == target) {
+        setState(() => _pendingSeekTarget = null);
+      }
+    });
+  }
+
+  Future<void> _seekAndHold(Duration target) async {
+    final clamped = _clampSeek(target);
+    _setPendingSeek(clamped);
+    await c.seekTo(clamped);
+  }
+
   Future<void> _skip(int sec) async {
-    await c.seekBy(Duration(seconds: sec));
-    _flash(sec >= 0 ? '+${sec}s' : '${sec}s');
+    final base = _skipAccumTarget ?? _pendingSeekTarget ?? c.position;
+    final next = _clampSeek(base + Duration(seconds: sec));
+    _skipAccumTarget = next;
+    _skipAccumDelta += sec;
+    _skipAccumTimer?.cancel();
+    _skipAccumTimer = Timer(const Duration(milliseconds: 700), () {
+      _skipAccumTarget = null;
+      _skipAccumDelta = 0;
+    });
+
+    final d = _skipAccumDelta;
+    _flash(d >= 0 ? '+${d}s' : '${d}s');
+    _setPendingSeek(next);
+    await c.seekTo(next);
     _showOverlay();
   }
 
@@ -112,29 +177,65 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _showOverlay(focusPlay: true);
   }
 
+  void _beginScrub({bool fromBar = false}) {
+    final base = _pendingSeekTarget ?? c.position;
+    _scrubStartedAt = DateTime.now();
+    _lastScrubStepAt = null;
+    _barScrubbing = fromBar;
+    scrubStartPos = base;
+    scrubTarget = base;
+  }
+
   void _stepScrub(int directionSign) {
+    final now = DateTime.now();
+    // Soft throttle against ultra-fast hardware repeat bursts.
+    if (_lastScrubStepAt != null &&
+        now.difference(_lastScrubStepAt!).inMilliseconds < 65) {
+      return;
+    }
+    _lastScrubStepAt = now;
+    _scrubStartedAt ??= now;
+    final elapsed = now.difference(_scrubStartedAt!);
+    final stepS = _scrubStepSeconds(elapsed);
     scrubbing = true;
-    scrubStep = (scrubStep + 10).clamp(10, 60);
-    final maxMs = c.duration.inMilliseconds;
-    final nextMs =
-        (scrubTarget.inMilliseconds + directionSign * scrubStep * 1000)
-            .clamp(0, maxMs > 0 ? maxMs : 1 << 30);
+    final next = _clampSeek(scrubTarget + Duration(seconds: directionSign * stepS));
     setState(() {
-      scrubTarget = Duration(milliseconds: nextMs);
-      badge = formatDuration(scrubTarget);
+      scrubTarget = next;
+      badge = _formatScrubLabel(next);
     });
     _showOverlay();
   }
 
+  String _formatScrubLabel(Duration target) {
+    final delta = target - scrubStartPos;
+    final sign = delta.isNegative ? '-' : '+';
+    final absDelta = formatDuration(delta.abs());
+    return '${formatDuration(target)}  ($sign$absDelta)';
+  }
+
   Future<void> _commitOrSkip(int directionSign) async {
+    final wasBar = _barScrubbing;
+    _barScrubbing = false;
+    _scrubStartedAt = null;
+    _lastScrubStepAt = null;
+
     if (scrubbing) {
       final target = scrubTarget;
       setState(() {
         scrubbing = false;
         badge = null;
       });
-      await c.seekTo(target);
-      _showOverlay();
+      await _seekAndHold(target);
+      if (isTv) {
+        _showOverlay(focusPlay: !wasBar);
+        if (wasBar) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && overlay) _barFocus.requestFocus();
+          });
+        }
+      } else {
+        _showOverlay();
+      }
     } else {
       await _skip(directionSign * 10);
     }
@@ -182,8 +283,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         key == LogicalKeyboardKey.mediaRewind) {
       final sign = key == LogicalKeyboardKey.mediaFastForward ? 1 : -1;
       if (event is KeyDownEvent) {
-        scrubStep = 10;
-        scrubTarget = c.position;
+        _beginScrub();
         _showOverlay();
       } else if (event is KeyRepeatEvent) {
         _stepScrub(sign);
@@ -200,8 +300,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
           key == LogicalKeyboardKey.arrowLeft) {
         final sign = key == LogicalKeyboardKey.arrowRight ? 1 : -1;
         if (event is KeyDownEvent) {
-          scrubStep = 10;
-          scrubTarget = c.position;
+          _beginScrub();
           return KeyEventResult.handled;
         }
         if (event is KeyRepeatEvent) {
@@ -213,6 +312,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
           return KeyEventResult.handled;
         }
       }
+    }
+
+    // Commit a scrub initiated on the focused TV progress bar on key release.
+    if (_barScrubbing &&
+        event is KeyUpEvent &&
+        (key == LogicalKeyboardKey.arrowRight ||
+            key == LogicalKeyboardKey.arrowLeft)) {
+      _commitOrSkip(key == LogicalKeyboardKey.arrowRight ? 1 : -1);
+      return KeyEventResult.handled;
     }
 
     if (!overlay) {
@@ -260,41 +368,52 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
           ),
         );
 
-  // Progress bar: touch drag/tap on phone, D-pad focus + left/right on TV.
+  // Progress bar: touch drag/tap on phone, D-pad focus + smooth scrub on TV.
   Widget _bar(Duration shown) {
     final ms = c.duration.inMilliseconds;
+    final isPeeking = scrubbing || dragPos != null;
     double ratio(Duration d) =>
         ms > 0 ? (d.inMilliseconds / ms).clamp(0.0, 1.0) : 0.0;
     Widget bar(bool focused) => PlayerProgressBar(
           played: ratio(shown),
           buffered: ratio(c.buffered),
-          focused: focused,
-          showThumb: !isTv || focused,
-          onTap: (r) {
-            c.seekTo(Duration(milliseconds: (r * ms).round()));
-            _showOverlay();
-          },
-          onDrag: (r) {
-            _hide?.cancel();
-            setState(() => dragPos = Duration(milliseconds: (r * ms).round()));
-          },
+          focused: focused || isPeeking,
+          showThumb: !isTv || focused || isPeeking,
+          isTv: isTv,
+          previewLabel: isPeeking ? formatDuration(shown) : null,
+          onTap: ms <= 0
+              ? null
+              : (r) {
+                  _seekAndHold(Duration(milliseconds: (r * ms).round()));
+                  _showOverlay();
+                },
+          onDrag: ms <= 0
+              ? null
+              : (r) {
+                  _hide?.cancel();
+                  setState(
+                    () => dragPos = Duration(milliseconds: (r * ms).round()),
+                  );
+                },
           onDragEnd: () async {
             final t = dragPos;
             setState(() => dragPos = null);
-            if (t != null) await c.seekTo(t);
+            if (t != null) await _seekAndHold(t);
             _showOverlay();
           },
         );
     if (!isTv) return bar(false);
     return DpadFocusable(
+      focusNode: _barFocus,
       onSelect: _togglePlay,
       onDirection: (d) {
-        if (d == TraversalDirection.left) {
-          _skip(-10);
-          return true;
-        }
-        if (d == TraversalDirection.right) {
-          _skip(10);
+        if (d == TraversalDirection.left || d == TraversalDirection.right) {
+          final sign = d == TraversalDirection.right ? 1 : -1;
+          if (!_barScrubbing) {
+            _beginScrub(fromBar: true);
+          } else {
+            _stepScrub(sign);
+          }
           return true;
         }
         return false;
@@ -476,7 +595,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final shown = scrubbing ? scrubTarget : (dragPos ?? c.position);
+    final shown = scrubbing
+        ? scrubTarget
+        : (dragPos ?? _pendingSeekTarget ?? c.position);
     final remaining = c.duration > shown ? c.duration - shown : Duration.zero;
     final ahead = (c.buffered - c.position).inSeconds.clamp(0, 999);
     final showBadge = c.buffering || ahead < 10;
@@ -521,7 +642,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   child: c.engine.buildVideo(),
                 ),
               ),
-                if (!overlay && !panelOpen && c.buffering && c.error == null)
+              if (!overlay && !panelOpen && c.buffering && c.error == null)
                   const Center(
                     child: CircularProgressIndicator(
                       color: HomeflixColors.accent,
@@ -529,13 +650,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                     ),
                   ),
                 if (badge != null)
-                  Center(child: _Badge(text: badge!, size: isTv ? 24 : 18)),
+                  Align(
+                    alignment: const Alignment(0, -0.44),
+                    child: _Badge(text: badge!, size: isTv ? 24 : 18),
+                  ),
                 if (c.error != null)
-                  Center(
-                    child: _ErrorPanel(
-                      message: c.error!,
-                      isTv: isTv,
-                      onRetry: c.refreshAndResume,
+                  ExcludeFocus(
+                    excluding: panelOpen,
+                    child: Center(
+                      child: _ErrorPanel(
+                        message: c.error!,
+                        isTv: isTv,
+                        onRetry: c.refreshAndResume,
+                      ),
                     ),
                   ),
                 if (overlay) ...[
@@ -664,23 +791,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                     right: 0,
                     top: 0,
                     bottom: 0,
-                    child: TweenAnimationBuilder<double>(
-                      tween: Tween(begin: 1, end: 0),
-                      duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOutCubic,
-                      builder: (_, v, child) => FractionalTranslation(
-                        translation: Offset(v, 0),
-                        child: child,
-                      ),
-                      child: TrackSidePanel(
-                        key: const Key('track_panel'),
-                        tracks: c.tracks,
-                        selected: c.selected,
-                        isTv: isTv,
-                        initialAudio: panelAudio,
-                        onPick: c.pickTrack,
-                        onClose: _closePanel,
-                      ),
+                    child: TrackSidePanel(
+                      key: const Key('track_panel'),
+                      tracks: c.tracks,
+                      selected: c.selected,
+                      isTv: isTv,
+                      initialAudio: panelAudio,
+                      onPick: c.pickTrack,
+                      onClose: _closePanel,
                     ),
                   ),
                 ],
@@ -695,9 +813,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   void dispose() {
     _hide?.cancel();
     _badgeTimer?.cancel();
+    _skipAccumTimer?.cancel();
+    _pendingSeekTimer?.cancel();
     c.dispose();
     _root.dispose();
     _playFocus.dispose();
+    _barFocus.dispose();
     if (!isTv) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
       SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
@@ -713,24 +834,33 @@ class PlayerProgressBar extends StatelessWidget {
     required this.buffered,
     this.focused = false,
     this.showThumb = false,
+    this.isTv = false,
+    this.previewLabel,
     this.onTap,
     this.onDrag,
     this.onDragEnd,
   });
 
   final double played, buffered;
-  final bool focused, showThumb;
+  final bool focused, showThumb, isTv;
+  final String? previewLabel;
   final ValueChanged<double>? onTap, onDrag;
   final VoidCallback? onDragEnd;
 
   @override
   Widget build(BuildContext context) {
-    final h = focused ? 10.0 : 6.0;
+    final h = focused ? (isTv ? 12.0 : 10.0) : (isTv ? 8.0 : 6.0);
+    final thumbSize = focused ? (isTv ? 26.0 : 22.0) : (isTv ? 20.0 : 18.0);
+    final bubbleWidth = isTv ? 116.0 : 88.0;
+    final bubbleTop = isTv ? -40.0 : -32.0;
     return LayoutBuilder(
       builder: (_, box) {
         final w = box.maxWidth;
-        double r(double dx) => (dx / w).clamp(0.0, 1.0);
+        double r(double dx) => w > 0 ? (dx / w).clamp(0.0, 1.0) : 0.0;
         final p = played.clamp(0.0, 1.0);
+        final thumbX = w * p;
+        final bubbleLeft =
+            w > bubbleWidth ? (thumbX - bubbleWidth / 2).clamp(0.0, w - bubbleWidth) : 0.0;
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTapUp: onTap == null ? null : (d) => onTap!(r(d.localPosition.dx)),
@@ -738,16 +868,48 @@ class PlayerProgressBar extends StatelessWidget {
               onDrag == null ? null : (d) => onDrag!(r(d.localPosition.dx)),
           onHorizontalDragEnd: (_) => onDragEnd?.call(),
           child: SizedBox(
-            height: 28,
+            height: 44,
             child: Stack(
               alignment: Alignment.centerLeft,
               clipBehavior: Clip.none,
               children: [
+                if (previewLabel != null)
+                  Positioned(
+                    left: bubbleLeft,
+                    top: bubbleTop,
+                    width: bubbleWidth,
+                    child: IgnorePointer(
+                      child: Center(
+                        child: Container(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: isTv ? 12 : 9,
+                            vertical: isTv ? 6 : 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xF21F1F1F),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: HomeflixColors.divider,
+                              width: 1.2,
+                            ),
+                          ),
+                          child: Text(
+                            previewLabel!,
+                            style: TextStyle(
+                              fontSize: isTv ? 16 : 13,
+                              fontWeight: FontWeight.w700,
+                              color: HomeflixColors.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 AnimatedContainer(
                   duration: const Duration(milliseconds: 120),
                   height: h,
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: BorderRadius.circular(6),
                     border: focused
                         ? Border.all(
                             color: HomeflixColors.textPrimary,
@@ -756,7 +918,7 @@ class PlayerProgressBar extends StatelessWidget {
                         : null,
                   ),
                   child: ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: BorderRadius.circular(6),
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
@@ -771,7 +933,7 @@ class PlayerProgressBar extends StatelessWidget {
                         Align(
                           alignment: Alignment.centerLeft,
                           child: Container(
-                            width: w * p,
+                            width: thumbX,
                             color: HomeflixColors.accent,
                           ),
                         ),
@@ -781,13 +943,24 @@ class PlayerProgressBar extends StatelessWidget {
                 ),
                 if (showThumb)
                   Positioned(
-                    left: w * p - 7,
-                    child: Container(
-                      width: 14,
-                      height: 14,
-                      decoration: const BoxDecoration(
+                    left: thumbX - thumbSize / 2,
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 120),
+                      width: thumbSize,
+                      height: thumbSize,
+                      decoration: BoxDecoration(
                         color: HomeflixColors.accent,
                         shape: BoxShape.circle,
+                        border: Border.all(
+                          color: HomeflixColors.textPrimary,
+                          width: focused ? 2.5 : 1.5,
+                        ),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0xAA000000),
+                            blurRadius: 6,
+                          ),
+                        ],
                       ),
                     ),
                   ),

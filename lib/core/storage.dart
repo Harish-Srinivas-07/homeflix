@@ -1,6 +1,6 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-import '../env.dart';
+import 'config.dart';
 
 class AdminCredentials {
   const AdminCredentials({
@@ -12,8 +12,7 @@ class AdminCredentials {
   final String adminToken;
 
   bool get isConfigured =>
-      workerUrl.isNotEmpty &&
-      !workerUrl.contains('your-subdomain') &&
+      AppConfig.isConfiguredWorkerUrl(workerUrl) &&
       adminToken.isNotEmpty &&
       !adminToken.startsWith('REPLACE_WITH');
 }
@@ -29,10 +28,10 @@ class TvCredentials {
   final String? deviceToken;
   final String? deviceId;
 
+  bool get hasWorkerUrl => AppConfig.isConfiguredWorkerUrl(workerUrl);
+
   bool get isPaired =>
-      workerUrl.isNotEmpty &&
-      deviceToken != null &&
-      deviceToken!.isNotEmpty;
+      hasWorkerUrl && deviceToken != null && deviceToken!.isNotEmpty;
 }
 
 class SecureStorageService {
@@ -51,13 +50,16 @@ class SecureStorageService {
   Future<AdminCredentials> readAdminCredentials() async {
     final storedUrl = await _storage.read(key: _keyAdminWorkerUrl);
     final storedToken = await _storage.read(key: _keyAdminToken);
+    final candidateUrl = (storedUrl != null && storedUrl.isNotEmpty)
+        ? storedUrl
+        : AppConfig.workerBaseUrl;
     return AdminCredentials(
-      workerUrl: (storedUrl != null && storedUrl.isNotEmpty)
-          ? storedUrl
-          : Env.workerBaseUrl,
+      workerUrl: AppConfig.isConfiguredWorkerUrl(candidateUrl)
+          ? AppConfig.normalizeWorkerUrl(candidateUrl)
+          : '',
       adminToken: (storedToken != null && storedToken.isNotEmpty)
           ? storedToken
-          : Env.adminToken,
+          : AppConfig.adminToken,
     );
   }
 
@@ -83,13 +85,21 @@ class SecureStorageService {
     final storedUrl = await _storage.read(key: _keyTvWorkerUrl);
     final deviceToken = await _storage.read(key: _keyTvDeviceToken);
     final deviceId = await _storage.read(key: _keyTvDeviceId);
+    final candidateUrl = (storedUrl != null && storedUrl.isNotEmpty)
+        ? storedUrl
+        : AppConfig.workerBaseUrl;
     return TvCredentials(
-      workerUrl: (storedUrl != null && storedUrl.isNotEmpty)
-          ? storedUrl
-          : Env.workerBaseUrl,
+      workerUrl: AppConfig.isConfiguredWorkerUrl(candidateUrl)
+          ? AppConfig.normalizeWorkerUrl(candidateUrl)
+          : '',
       deviceToken: deviceToken,
       deviceId: deviceId,
     );
+  }
+
+  Future<void> saveTvWorkerUrl(String workerUrl) async {
+    final normalizedUrl = AppConfig.normalizeWorkerUrl(workerUrl);
+    await _storage.write(key: _keyTvWorkerUrl, value: normalizedUrl);
   }
 
   Future<void> saveTvCredentials({

@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
 import '../core/updater.dart';
-import '../env.dart';
+import '../core/config.dart';
 import 'tv_home_screen.dart';
 import 'tv_pairing_screen.dart';
 
@@ -19,7 +19,7 @@ class TvShell extends ConsumerWidget {
     final credsAsync = ref.watch(tvCredentialsProvider);
 
     return MaterialApp(
-      title: Env.appName,
+      title: AppConfig.appName,
       debugShowCheckedModeBanner: false,
       theme: HomeflixTheme.dark(isTv: true),
       builder: Dpad.wrap(),

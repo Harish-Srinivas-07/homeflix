@@ -2,37 +2,49 @@ import 'dart:convert';
 import 'dart:io';
 
 /// Simple CLI probe to test Homeflix Worker TMDB search (and optional IMDb ID).
-/// Reads `workerBaseUrl` from `lib/env.dart` and `ADMIN_TOKEN` from `worker/.dev.vars`
-/// at runtime so no secrets are stored in this file.
+/// Reads `WORKER_BASE_URL` from the environment and `ADMIN_TOKEN` from the
+/// environment or `worker/.dev.vars` so no secrets live in this file.
 ///
 /// Usage:
-///   dart run tool/tmdb_probe.dart "ramayanan 2026"
-///   dart run tool/tmdb_probe.dart tt31390406
+///   WORKER_BASE_URL=https://... dart run tool/tmdb_probe.dart "ramayana 2026"
+///   WORKER_BASE_URL=https://... dart run tool/tmdb_probe.dart tt31390406
+Future<String?> _loadWorkerUrl() async {
+  final fromEnv = Platform.environment['WORKER_BASE_URL']?.trim();
+  if (fromEnv != null && fromEnv.isNotEmpty) return fromEnv;
+  return null;
+}
+
+Future<String?> _loadAdminToken() async {
+  final fromEnv = Platform.environment['ADMIN_TOKEN']?.trim();
+  if (fromEnv != null && fromEnv.isNotEmpty) return fromEnv;
+
+  final devVarsFile = File('worker/.dev.vars');
+  if (!await devVarsFile.exists()) return null;
+  for (final line in await devVarsFile.readAsLines()) {
+    if (line.startsWith('ADMIN_TOKEN=')) {
+      final value = line.substring('ADMIN_TOKEN='.length).trim();
+      if (value.isNotEmpty) return value;
+    }
+  }
+  return null;
+}
+
 Future<void> main(List<String> args) async {
   final queries = args.isNotEmpty
       ? args
       : ['ramayanan 2026', 'ramayana 2026', 'ramayana', 'tt31390406'];
 
-  final envDart = await File('lib/env.dart').readAsString();
-  final baseUrlMatch =
-      RegExp(r"workerBaseUrl\s*=\s*'([^']+)'").firstMatch(envDart);
-  if (baseUrlMatch == null) {
-    stderr.writeln('Could not read workerBaseUrl from lib/env.dart');
+  final rawWorkerUrl = await _loadWorkerUrl();
+  if (rawWorkerUrl == null || rawWorkerUrl.isEmpty) {
+    stderr.writeln('Set WORKER_BASE_URL environment variable before running.');
     exitCode = 1;
     return;
   }
-  final workerUrl = baseUrlMatch.group(1)!.replaceAll(RegExp(r'/+$'), '');
+  final workerUrl = rawWorkerUrl.replaceAll(RegExp(r'/+$'), '');
 
-  final devVars = await File('worker/.dev.vars').readAsLines();
-  String? adminToken;
-  for (final line in devVars) {
-    if (line.startsWith('ADMIN_TOKEN=')) {
-      adminToken = line.substring('ADMIN_TOKEN='.length).trim();
-      break;
-    }
-  }
+  final adminToken = await _loadAdminToken();
   if (adminToken == null || adminToken.isEmpty) {
-    stderr.writeln('Could not read ADMIN_TOKEN from worker/.dev.vars');
+    stderr.writeln('Could not read ADMIN_TOKEN from env or worker/.dev.vars');
     exitCode = 1;
     return;
   }

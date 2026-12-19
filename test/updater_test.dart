@@ -16,22 +16,22 @@ void main() {
       {
         'name': 'Homeflix_1.1.0_tv-arm64-v8a.apk',
         'browser_download_url':
-            'https://github.com/Harish-Srinivas-07/homeflix/releases/download/v1.1.0/Homeflix_1.1.0_tv-arm64-v8a.apk',
+            'https://github.com/example/homeflix/releases/download/v1.1.0/Homeflix_1.1.0_tv-arm64-v8a.apk',
       },
       {
         'name': 'Homeflix_1.1.0_tv-armeabi-v7a.apk',
         'browser_download_url':
-            'https://github.com/Harish-Srinivas-07/homeflix/releases/download/v1.1.0/Homeflix_1.1.0_tv-armeabi-v7a.apk',
+            'https://github.com/example/homeflix/releases/download/v1.1.0/Homeflix_1.1.0_tv-armeabi-v7a.apk',
       },
       {
         'name': 'Homeflix_1.1.0_armeabi-v7a.apk',
         'browser_download_url':
-            'https://github.com/Harish-Srinivas-07/homeflix/releases/download/v1.1.0/Homeflix_1.1.0_armeabi-v7a.apk',
+            'https://github.com/example/homeflix/releases/download/v1.1.0/Homeflix_1.1.0_armeabi-v7a.apk',
       },
       {
         'name': 'Homeflix_1.1.0_arm64-v8a.apk',
         'browser_download_url':
-            'https://github.com/Harish-Srinivas-07/homeflix/releases/download/v1.1.0/Homeflix_1.1.0_arm64-v8a.apk',
+            'https://github.com/example/homeflix/releases/download/v1.1.0/Homeflix_1.1.0_arm64-v8a.apk',
       },
       {
         'name': 'Homeflix_1.1.0_universal.apk',
@@ -41,7 +41,7 @@ void main() {
       {
         'name': 'checksums.txt',
         'browser_download_url':
-            'https://github.com/Harish-Srinivas-07/homeflix/releases/download/v1.1.0/checksums.txt',
+            'https://github.com/example/homeflix/releases/download/v1.1.0/checksums.txt',
       },
     ];
 
@@ -63,7 +63,7 @@ void main() {
         {
           'name': 'Homeflix_1.1.0_tv-arm64-v8a.apk',
           'browser_download_url':
-              'https://github.com/Harish-Srinivas-07/homeflix/releases/download/v1.1.0/Homeflix_1.1.0_tv-arm64-v8a.apk',
+              'https://github.com/example/homeflix/releases/download/v1.1.0/Homeflix_1.1.0_tv-arm64-v8a.apk',
         },
       ], ['arm64-v8a'], isTv: false),
       isNull,
@@ -85,7 +85,7 @@ void main() {
         {
           'name': 'Homeflix_1.1.0_universal.apk',
           'browser_download_url':
-              'https://github.com/Harish-Srinivas-07/homeflix/releases/download/v1.1.0/Homeflix_1.1.0_universal.apk',
+              'https://github.com/example/homeflix/releases/download/v1.1.0/Homeflix_1.1.0_universal.apk',
         },
       ], ['arm64-v8a'], isTv: true)?['name'],
       'Homeflix_1.1.0_universal.apk',
@@ -129,8 +129,8 @@ void main() {
 * **Player:** Smooth subtitles
 - Added `CHANGELOG.md` support
 
-**Full Changelog**: https://github.com/Harish-Srinivas-07/homeflix/compare/v1.0.2...v1.0.3
-https://github.com/Harish-Srinivas-07/homeflix/compare/v1.0.2...v1.0.3
+**Full Changelog**: https://github.com/example/homeflix/compare/v1.0.2...v1.0.3
+https://github.com/example/homeflix/compare/v1.0.2...v1.0.3
 ''');
     expect(parsed.length, 3);
     expect(parsed[0], (kind: 'heading', text: "What's Changed"));

@@ -4,8 +4,10 @@ import {
   R2_URI_PREFIX,
   createPresignedR2GetUrl,
   resolvePosterOrBackdropUrl,
+  verifyStreamSignature,
 } from './r2_sign';
 import { searchTmdb } from './tmdb';
+import { ensureSchema } from './schema';
 import type {
   DeviceRow,
   Env,
@@ -42,14 +44,109 @@ function resolveIntSetting(raw: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+function inferStreamContentType(key: string): string {
+  const lower = key.toLowerCase();
+  if (lower.endsWith('.mp4') || lower.endsWith('.m4v')) return 'video/mp4';
+  if (lower.endsWith('.mkv')) return 'video/x-matroska';
+  if (lower.endsWith('.webm')) return 'video/webm';
+  if (lower.endsWith('.mov')) return 'video/quicktime';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  return 'application/octet-stream';
+}
+
+function parseSingleByteRange(
+  rangeHeader: string,
+  totalSize: number,
+): { start: number; end: number } | null {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+  if (!match) return null;
+  const [, rawStart, rawEnd] = match;
+  if (!rawStart && !rawEnd) return null;
+  if (!rawStart) {
+    const suffix = Number.parseInt(rawEnd, 10);
+    if (!Number.isFinite(suffix) || suffix <= 0) return null;
+    const start = Math.max(0, totalSize - suffix);
+    return { start, end: totalSize - 1 };
+  }
+  const start = Number.parseInt(rawStart, 10);
+  const end = rawEnd ? Number.parseInt(rawEnd, 10) : totalSize - 1;
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  if (start < 0 || start >= totalSize || end < start) return null;
+  return { start, end: Math.min(end, totalSize - 1) };
+}
+
+async function handleSignedStream(
+  request: Request,
+  env: Env,
+  url: URL,
+): Promise<Response> {
+  const key = (url.searchParams.get('key') ?? '').replace(/^\/+/, '');
+  const exp = url.searchParams.get('exp') ?? '';
+  const sig = url.searchParams.get('sig') ?? '';
+
+  if (!key || key.includes('..') || !(await verifyStreamSignature(env, key, exp, sig))) {
+    throw new HttpError(403, 'Invalid or expired stream link', 'stream_forbidden');
+  }
+
+  const head = await env.MEDIA_BUCKET.head(key);
+  if (!head) {
+    throw new HttpError(404, 'Media object not found', 'not_found');
+  }
+
+  const totalSize = head.size;
+  const contentType = head.httpMetadata?.contentType ?? inferStreamContentType(key);
+  const baseHeaders = new Headers({
+    'Accept-Ranges': 'bytes',
+    'Content-Type': contentType,
+    'Cache-Control': 'private, max-age=3600, no-transform',
+  });
+  if (head.httpEtag) baseHeaders.set('ETag', head.httpEtag);
+
+  const rangeHeader = request.headers.get('Range');
+  if (rangeHeader) {
+    const parsed = parseSingleByteRange(rangeHeader, totalSize);
+    if (!parsed) {
+      baseHeaders.set('Content-Range', `bytes */${totalSize}`);
+      return new Response(null, { status: 416, headers: baseHeaders });
+    }
+    const length = parsed.end - parsed.start + 1;
+    baseHeaders.set('Content-Range', `bytes ${parsed.start}-${parsed.end}/${totalSize}`);
+    baseHeaders.set('Content-Length', String(length));
+
+    if (request.method.toUpperCase() === 'HEAD') {
+      return new Response(null, { status: 206, headers: baseHeaders });
+    }
+    const obj = await env.MEDIA_BUCKET.get(key, {
+      range: { offset: parsed.start, length },
+    });
+    if (!obj) {
+      throw new HttpError(404, 'Media object not found', 'not_found');
+    }
+    return new Response(obj.body, { status: 206, headers: baseHeaders });
+  }
+
+  baseHeaders.set('Content-Length', String(totalSize));
+  if (request.method.toUpperCase() === 'HEAD') {
+    return new Response(null, { status: 200, headers: baseHeaders });
+  }
+  const obj = await env.MEDIA_BUCKET.get(key);
+  if (!obj) {
+    throw new HttpError(404, 'Media object not found', 'not_found');
+  }
+  return new Response(obj.body, { status: 200, headers: baseHeaders });
+}
+
 async function serializeItem(
   env: Env,
   row: ItemRow,
   ttlSeconds: number,
+  workerOrigin?: string,
 ): Promise<Record<string, unknown>> {
   const [posterUrl, backdropUrl] = await Promise.all([
-    resolvePosterOrBackdropUrl(env, row.poster_url, ttlSeconds),
-    resolvePosterOrBackdropUrl(env, row.backdrop_url, ttlSeconds),
+    resolvePosterOrBackdropUrl(env, row.poster_url, ttlSeconds, workerOrigin),
+    resolvePosterOrBackdropUrl(env, row.backdrop_url, ttlSeconds, workerOrigin),
   ]);
 
   return {
@@ -104,6 +201,10 @@ async function handleRoute(
 
   if (method === 'GET' && path === '/health') {
     return jsonResponse({ ok: true, service: 'homeflix-worker' });
+  }
+
+  if ((method === 'GET' || method === 'HEAD') && path === '/stream') {
+    return handleSignedStream(request, env, url);
   }
 
   // ---------------------------------------------------------------------------
@@ -181,7 +282,10 @@ async function handleRoute(
     if (method === 'GET' && path === '/admin/tmdb/search') {
       const query = url.searchParams.get('q') ?? '';
       const results = await searchTmdb(env, query);
-      return jsonResponse({ results });
+      return jsonResponse({
+        results,
+        tmdb_configured: Boolean(env.TMDB_API_KEY?.trim()),
+      });
     }
 
     // Upload custom poster image directly to private R2 bucket
@@ -206,7 +310,12 @@ async function handleRoute(
       });
 
       const r2Uri = `${R2_URI_PREFIX}${posterKey}`;
-      const signedUrl = await resolvePosterOrBackdropUrl(env, r2Uri, playbackTtl);
+      const signedUrl = await resolvePosterOrBackdropUrl(
+        env,
+        r2Uri,
+        playbackTtl,
+        url.origin,
+      );
       return jsonResponse({
         r2_key: posterKey,
         poster_url: r2Uri,
@@ -258,7 +367,10 @@ async function handleRoute(
       const created = await env.DB.prepare('SELECT * FROM items WHERE id = ? LIMIT 1')
         .bind(id)
         .first<ItemRow>();
-      return jsonResponse({ item: await serializeItem(env, created!, playbackTtl) }, 201);
+      return jsonResponse(
+        { item: await serializeItem(env, created!, playbackTtl, url.origin) },
+        201,
+      );
     }
 
     // List all items for admin (includes processing & failed)
@@ -267,7 +379,7 @@ async function handleRoute(
         'SELECT * FROM items ORDER BY created_at DESC',
       ).all<ItemRow>();
       const items = await Promise.all(
-        (results ?? []).map((row) => serializeItem(env, row, playbackTtl)),
+        (results ?? []).map((row) => serializeItem(env, row, playbackTtl, url.origin)),
       );
       return jsonResponse({ items });
     }
@@ -373,7 +485,7 @@ async function handleRoute(
         const updated = await env.DB.prepare('SELECT * FROM items WHERE id = ? LIMIT 1')
           .bind(itemId)
           .first<ItemRow>();
-        return jsonResponse({ item: await serializeItem(env, updated!, playbackTtl) });
+        return jsonResponse({ item: await serializeItem(env, updated!, playbackTtl, url.origin) });
       }
 
       if (method === 'DELETE') {
@@ -718,7 +830,7 @@ async function handleRoute(
     }
 
     const items = await Promise.all(
-      rows.map((row) => serializeItem(env, row, playbackTtl)),
+      rows.map((row) => serializeItem(env, row, playbackTtl, url.origin)),
     );
     return jsonResponse({ items });
   }
@@ -737,7 +849,7 @@ async function handleRoute(
 
     const items = await Promise.all(
       (results ?? []).map(async (row) => ({
-        ...(await serializeItem(env, row, playbackTtl)),
+        ...(await serializeItem(env, row, playbackTtl, url.origin)),
         position_s: row.position_s,
         progress_updated_at: row.progress_updated_at,
       })),
@@ -758,7 +870,7 @@ async function handleRoute(
     }
 
     const [{ url: signedUrl, expiresAt }, progressRow] = await Promise.all([
-      createPresignedR2GetUrl(env, item.r2_key, playbackTtl),
+      createPresignedR2GetUrl(env, item.r2_key, playbackTtl, url.origin),
       env.DB.prepare(
         'SELECT position_s FROM progress WHERE device_id = ? AND item_id = ? LIMIT 1',
       )
@@ -824,13 +936,13 @@ async function handleRoute(
             ).bind(seriesKey);
       const { results } = await episodeQuery.all<ItemRow>();
       episodes = await Promise.all(
-        (results ?? []).map((ep) => serializeItem(env, ep, playbackTtl)),
+        (results ?? []).map((ep) => serializeItem(env, ep, playbackTtl, url.origin)),
       );
     }
 
     return jsonResponse({
       item: {
-        ...(await serializeItem(env, item, playbackTtl)),
+        ...(await serializeItem(env, item, playbackTtl, url.origin)),
         position_s: progressRow?.position_s ?? 0,
       },
       episodes,
@@ -847,6 +959,10 @@ export default {
     ctx: ExecutionContext,
   ): Promise<Response> {
     try {
+      const path = new URL(request.url).pathname.replace(/\/+$/, '') || '/';
+      if (path !== '/health' && path !== '/stream') {
+        await ensureSchema(env.DB);
+      }
       return await handleRoute(request, env, ctx);
     } catch (err) {
       return errorResponse(err);
@@ -857,6 +973,8 @@ export default {
     env: Env,
     ctx: ExecutionContext,
   ): Promise<void> {
-    ctx.waitUntil(runScheduledUploadMaintenance(env));
+    ctx.waitUntil(
+      ensureSchema(env.DB).then(() => runScheduledUploadMaintenance(env)),
+    );
   },
 };

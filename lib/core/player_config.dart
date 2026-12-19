@@ -2,7 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
-import '../env.dart';
+import 'config.dart';
 
 /// Creates a [Player] tuned for low-RAM HTTP-range streaming:
 /// - No disk caching (`cache-on-disk=no`) so full files are never saved.
@@ -12,7 +12,7 @@ import '../env.dart';
 Player createLowRamStreamingPlayer() {
   final player = Player(
     configuration: const PlayerConfiguration(
-      bufferSize: Env.playerBufferSizeBytes,
+      bufferSize: AppConfig.playerBufferSizeBytes,
     ),
   );
 
@@ -21,9 +21,9 @@ Player createLowRamStreamingPlayer() {
     final props = <String, String>{
       'cache': 'yes',
       'cache-on-disk': 'no',
-      'demuxer-max-bytes': '${Env.playerBufferSizeBytes}',
-      'demuxer-max-back-bytes': '${Env.playerBackBufferSizeBytes}',
-      'demuxer-readahead-secs': '${Env.playerReadaheadSeconds}',
+      'demuxer-max-bytes': '${AppConfig.playerBufferSizeBytes}',
+      'demuxer-max-back-bytes': '${AppConfig.playerBackBufferSizeBytes}',
+      'demuxer-readahead-secs': '${AppConfig.playerReadaheadSeconds}',
       'cache-pause-initial': 'yes',
       'cache-pause-wait': '2',
       'network-timeout': '15',

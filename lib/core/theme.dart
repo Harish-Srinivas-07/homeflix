@@ -232,6 +232,7 @@ class HomeflixMonogram extends StatelessWidget {
         width: size,
         height: size,
         fit: BoxFit.cover,
+        gaplessPlayback: true,
         filterQuality: FilterQuality.medium,
       ),
     );
@@ -252,12 +253,12 @@ class HomeflixSplashView extends StatelessWidget {
             HomeflixMonogram(size: 112),
             SizedBox(height: 18),
             Text(
-              'HOMEFLIX',
+              'HomeFlix',
               style: TextStyle(
                 fontFamily: 'Manrope',
                 fontSize: 28,
                 fontWeight: FontWeight.w800,
-                letterSpacing: 3.0,
+                letterSpacing: 0.5,
                 color: HomeflixColors.accent,
               ),
             ),
@@ -298,12 +299,12 @@ class HomeflixWordmark extends StatelessWidget {
         if (!compact) ...[
           const SizedBox(width: 8),
           Text(
-            'HOMEFLIX',
+            'HomeFlix',
             style: TextStyle(
               fontFamily: 'Manrope',
               fontSize: fontSize,
               fontWeight: FontWeight.w800,
-              letterSpacing: 2.0,
+              letterSpacing: 0.4,
               color: HomeflixColors.accent,
             ),
           ),

@@ -9,6 +9,7 @@ import '../admin/admin_library_screen.dart';
 import '../admin/admin_setup_screen.dart';
 import '../admin/admin_tvs_screen.dart';
 import '../admin/admin_uploads_screen.dart';
+import '../core/about_screen.dart';
 import '../core/providers.dart';
 import '../core/share_intent.dart';
 import '../core/theme.dart';
@@ -103,6 +104,17 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                     fontSize: 20,
                     suffix: 'ADMIN',
                   ),
+                  actions: [
+                    IconButton(
+                      tooltip: 'About HomeFlix',
+                      icon: const Icon(LucideIcons.info, size: 20),
+                      onPressed: () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => const AboutScreen(isTv: false),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
           body: IndexedStack(index: _index, children: pages),
           bottomNavigationBar: Container(

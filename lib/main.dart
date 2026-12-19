@@ -3,9 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'core/config.dart';
 import 'core/device.dart';
 import 'core/theme.dart';
-import 'env.dart';
 import 'mobile/mobile_shell.dart';
 import 'tv/tv_shell.dart';
 
@@ -28,7 +28,7 @@ class HomeflixApp extends ConsumerWidget {
 
     return deviceAsync.when(
       loading: () => MaterialApp(
-        title: Env.appName,
+        title: AppConfig.appName,
         debugShowCheckedModeBanner: false,
         theme: HomeflixTheme.dark(),
         home: const HomeflixSplashView(),
@@ -43,7 +43,7 @@ class _MobileApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: Env.appName,
+      title: AppConfig.appName,
       debugShowCheckedModeBanner: false,
       theme: HomeflixTheme.dark(),
       home: const MobileShell(),

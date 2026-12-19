@@ -64,6 +64,8 @@ class TvActionButton extends StatelessWidget {
     this.brandAccent = false,
     this.autofocus = false,
     this.entry = false,
+    this.focusNode,
+    this.onDirection,
   });
 
   final String label;
@@ -73,6 +75,8 @@ class TvActionButton extends StatelessWidget {
   final bool brandAccent;
   final bool autofocus;
   final bool entry;
+  final FocusNode? focusNode;
+  final DpadDirectionCallback? onDirection;
 
   @override
   Widget build(BuildContext context) {
@@ -90,12 +94,14 @@ class TvActionButton extends StatelessWidget {
     }
 
     return DpadFocusable(
+      focusNode: focusNode,
       autofocus: autofocus,
       entry: entry,
       onSelect: onSelect,
+      onDirection: onDirection,
       effects: tvFocusEffects(
         radius: 4,
-        scale: 1.05,
+        scale: 1.06,
         borderColor: primary ? HomeflixColors.accent : HomeflixColors.textPrimary,
       ),
       child: Container(
@@ -374,76 +380,89 @@ class TvExitGuard extends StatefulWidget {
 
 class _TvExitGuardState extends State<TvExitGuard> {
   bool _dialogOpen = false;
+  DateTime _lastClosedAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   Future<void> _promptQuit() async {
     if (_dialogOpen || !mounted) return;
     if (ModalRoute.of(context)?.isCurrent != true) return;
+    // Ignore trailing duplicate Back/popRoute events right after closing.
+    if (DateTime.now().difference(_lastClosedAt) <
+        const Duration(milliseconds: 300)) {
+      return;
+    }
 
     _dialogOpen = true;
+    final openedAt = DateTime.now();
     try {
       final shouldQuit = await showDialog<bool>(
         context: context,
+        barrierDismissible: false,
         barrierColor: const Color(0xCC000000),
-        builder: (ctx) => AlertDialog(
-          backgroundColor: HomeflixColors.surface,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(8),
-            side: const BorderSide(color: HomeflixColors.surfaceElevated),
-          ),
-          titlePadding: const EdgeInsets.fromLTRB(28, 24, 28, 8),
-          contentPadding: const EdgeInsets.fromLTRB(28, 4, 28, 24),
-          actionsPadding: const EdgeInsets.fromLTRB(28, 0, 28, 24),
-          title: const Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              HomeflixWordmark(fontSize: 18),
-              SizedBox(height: 16),
-              Text(
-                'Quit Homeflix?',
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w700,
-                  color: HomeflixColors.textPrimary,
+        builder: (ctx) => PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop) return;
+            // On Android TV, a single Back press can emit both KeyDownEvent
+            // (which opens this dialog) and a trailing platform popRoute.
+            // Ignore Back briefly right after opening so the dialog never
+            // flashes and disappears immediately.
+            if (DateTime.now().difference(openedAt) <
+                const Duration(milliseconds: 450)) {
+              return;
+            }
+            Navigator.of(ctx).pop(false);
+          },
+          child: AlertDialog(
+            backgroundColor: HomeflixColors.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+              side: const BorderSide(color: HomeflixColors.surfaceElevated),
+            ),
+            titlePadding: const EdgeInsets.fromLTRB(28, 24, 28, 8),
+            contentPadding: const EdgeInsets.fromLTRB(28, 4, 28, 24),
+            actionsPadding: const EdgeInsets.fromLTRB(28, 0, 28, 24),
+            title: const Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                HomeflixWordmark(fontSize: 18),
+                SizedBox(height: 16),
+                Text(
+                  'Quit HomeFlix?',
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                    color: HomeflixColors.textPrimary,
+                  ),
                 ),
+              ],
+            ),
+            content: const Text(
+              'Do you want to exit to the Android TV home screen?',
+              style: TextStyle(
+                fontSize: 15,
+                color: HomeflixColors.textSecondary,
+              ),
+            ),
+            actions: [
+              TvDialogButtonPair(
+                secondaryLabel: 'Cancel',
+                primaryLabel: 'Quit',
+                primaryIcon: LucideIcons.logOut,
+                primaryBrandAccent: true,
+                focusPrimaryFirst: false,
+                onSecondary: () => Navigator.of(ctx).pop(false),
+                onPrimary: () => Navigator.of(ctx).pop(true),
               ),
             ],
           ),
-          content: const Text(
-            'Do you want to exit to the Android TV home screen?',
-            style: TextStyle(
-              fontSize: 15,
-              color: HomeflixColors.textSecondary,
-            ),
-          ),
-          actions: [
-            DpadRegion(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TvActionButton(
-                    label: 'Cancel',
-                    autofocus: true,
-                    entry: true,
-                    onSelect: () => Navigator.of(ctx).pop(false),
-                  ),
-                  const SizedBox(width: 12),
-                  TvActionButton(
-                    label: 'Quit',
-                    icon: LucideIcons.logOut,
-                    brandAccent: true,
-                    onSelect: () => Navigator.of(ctx).pop(true),
-                  ),
-                ],
-              ),
-            ),
-          ],
         ),
       );
       if (shouldQuit == true) {
         await SystemNavigator.pop();
       }
     } finally {
+      _lastClosedAt = DateTime.now();
       _dialogOpen = false;
     }
   }
@@ -461,14 +480,177 @@ class _TvExitGuardState extends State<TvExitGuard> {
         canRequestFocus: false,
         onKeyEvent: (_, event) {
           if (event is KeyDownEvent &&
-              (event.logicalKey == LogicalKeyboardKey.goBack ||
-                  event.logicalKey == LogicalKeyboardKey.escape)) {
+              event.logicalKey == LogicalKeyboardKey.escape) {
             _promptQuit();
             return KeyEventResult.handled;
           }
           return KeyEventResult.ignored;
         },
         child: widget.child,
+      ),
+    );
+  }
+}
+
+/// Deterministic TV-remote-friendly two-button action row for dialogs.
+///
+/// Explicitly assigns [FocusNode]s, traps focus inside the dialog region,
+/// handles Left/Right directly between buttons, and requests focus post-frame
+/// so Android TV remotes can always navigate and confirm reliably.
+class TvDialogButtonPair extends StatefulWidget {
+  const TvDialogButtonPair({
+    super.key,
+    required this.secondaryLabel,
+    required this.onSecondary,
+    required this.primaryLabel,
+    required this.onPrimary,
+    this.primaryIcon,
+    this.primaryBrandAccent = false,
+    this.focusPrimaryFirst = true,
+  });
+
+  final String secondaryLabel;
+  final VoidCallback onSecondary;
+  final String primaryLabel;
+  final VoidCallback onPrimary;
+  final IconData? primaryIcon;
+  final bool primaryBrandAccent;
+  final bool focusPrimaryFirst;
+
+  @override
+  State<TvDialogButtonPair> createState() => _TvDialogButtonPairState();
+}
+
+class _TvDialogButtonPairState extends State<TvDialogButtonPair> {
+  final _scopeNode = FocusScopeNode(debugLabel: 'tv_dialog_actions_scope');
+  final _secondaryFocus = FocusNode(debugLabel: 'tv_dialog_secondary');
+  final _primaryFocus = FocusNode(debugLabel: 'tv_dialog_primary');
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final target = widget.focusPrimaryFirst ? _primaryFocus : _secondaryFocus;
+      target.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _secondaryFocus.dispose();
+    _primaryFocus.dispose();
+    _scopeNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FocusScope(
+      node: _scopeNode,
+      autofocus: true,
+      child: DpadRegion(
+        horizontalEdge: DpadEdgeBehavior.stop,
+        verticalEdge: DpadEdgeBehavior.stop,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TvActionButton(
+              focusNode: _secondaryFocus,
+              label: widget.secondaryLabel,
+              autofocus: !widget.focusPrimaryFirst,
+              entry: !widget.focusPrimaryFirst,
+              onSelect: widget.onSecondary,
+              onDirection: (dir) {
+                if (dir == TraversalDirection.right) {
+                  _primaryFocus.requestFocus();
+                  return true;
+                }
+                if (dir == TraversalDirection.left ||
+                    dir == TraversalDirection.up ||
+                    dir == TraversalDirection.down) {
+                  return true;
+                }
+                return false;
+              },
+            ),
+            const SizedBox(width: 12),
+            TvActionButton(
+              focusNode: _primaryFocus,
+              label: widget.primaryLabel,
+              icon: widget.primaryIcon,
+              primary: !widget.primaryBrandAccent,
+              brandAccent: widget.primaryBrandAccent,
+              autofocus: widget.focusPrimaryFirst,
+              entry: widget.focusPrimaryFirst,
+              onSelect: widget.onPrimary,
+              onDirection: (dir) {
+                if (dir == TraversalDirection.left) {
+                  _secondaryFocus.requestFocus();
+                  return true;
+                }
+                if (dir == TraversalDirection.right ||
+                    dir == TraversalDirection.up ||
+                    dir == TraversalDirection.down) {
+                  return true;
+                }
+                return false;
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Deterministic TV-remote-friendly single action button for dialogs
+/// (e.g. Cancel during OTA download).
+class TvDialogSingleButton extends StatefulWidget {
+  const TvDialogSingleButton({
+    super.key,
+    required this.label,
+    required this.onSelect,
+    this.brandAccent = false,
+  });
+
+  final String label;
+  final VoidCallback onSelect;
+  final bool brandAccent;
+
+  @override
+  State<TvDialogSingleButton> createState() => _TvDialogSingleButtonState();
+}
+
+class _TvDialogSingleButtonState extends State<TvDialogSingleButton> {
+  final _focusNode = FocusNode(debugLabel: 'tv_dialog_single');
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusNode.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DpadRegion(
+      horizontalEdge: DpadEdgeBehavior.stop,
+      verticalEdge: DpadEdgeBehavior.stop,
+      child: TvActionButton(
+        focusNode: _focusNode,
+        label: widget.label,
+        brandAccent: widget.brandAccent,
+        autofocus: true,
+        entry: true,
+        onSelect: widget.onSelect,
       ),
     );
   }

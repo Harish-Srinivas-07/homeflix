@@ -197,13 +197,80 @@ class TrackSidePanel extends StatefulWidget {
 
 class _TrackSidePanelState extends State<TrackSidePanel> {
   late bool audio = widget.initialAudio;
+  final _panelScope = FocusScopeNode(debugLabel: 'track_panel_scope');
+  final _audioTabFocus = FocusNode(debugLabel: 'panel_tab_audio');
+  final _subsTabFocus = FocusNode(debugLabel: 'panel_tab_subtitles');
+  List<FocusNode> _rowNodes = [];
+
+  List<Object> get _currentList => orderTracks(
+        audio ? widget.tracks.audio : widget.tracks.subtitle,
+      );
+
+  void _syncRowNodes(int count) {
+    if (_rowNodes.length == count) return;
+    if (_rowNodes.length < count) {
+      for (var i = _rowNodes.length; i < count; i++) {
+        _rowNodes.add(FocusNode(debugLabel: 'track_row_$i'));
+      }
+    } else {
+      for (var i = count; i < _rowNodes.length; i++) {
+        _rowNodes[i].dispose();
+      }
+      _rowNodes = _rowNodes.sublist(0, count);
+    }
+  }
+
+  void _focusActiveTab() {
+    if (!mounted) return;
+    (audio ? _audioTabFocus : _subsTabFocus).requestFocus();
+  }
+
+  void _focusFirstOrSelectedRow(List<Object> list) {
+    if (list.isEmpty || _rowNodes.isEmpty) return;
+    final idx = list.indexWhere(
+      (t) => audio
+          ? t == widget.selected.audio
+          : t == widget.selected.subtitle,
+    );
+    final preferred = idx >= 0 ? idx : 0;
+    if (_rowNodes[preferred].context != null) {
+      _rowNodes[preferred].requestFocus();
+    } else if (_rowNodes[0].context != null) {
+      _rowNodes[0].requestFocus();
+    }
+  }
+
+  void _switchTab(bool toAudio) {
+    if (audio == toAudio) return;
+    setState(() => audio = toAudio);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _focusActiveTab());
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.isTv) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _focusActiveTab());
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final n in _rowNodes) {
+      n.dispose();
+    }
+    _audioTabFocus.dispose();
+    _subsTabFocus.dispose();
+    _panelScope.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final list = orderTracks(
-      audio ? widget.tracks.audio : widget.tracks.subtitle,
-    );
+    final list = _currentList;
     final tv = widget.isTv;
+    if (tv) _syncRowNodes(list.length);
+
     final content = Column(
       children: [
         Padding(
@@ -216,8 +283,23 @@ class _TrackSidePanelState extends State<TrackSidePanel> {
                 icon: LucideIcons.volume2,
                 on: audio,
                 isTv: tv,
-                autofocus: audio,
-                onTap: () => setState(() => audio = true),
+                focusNode: tv ? _audioTabFocus : null,
+                autofocus: tv && audio,
+                onTap: () => _switchTab(true),
+                onDirection: tv
+                    ? (dir) {
+                        if (dir == TraversalDirection.right) {
+                          _subsTabFocus.requestFocus();
+                          return true;
+                        }
+                        if (dir == TraversalDirection.down) {
+                          _focusFirstOrSelectedRow(list);
+                          return true;
+                        }
+                        return dir == TraversalDirection.left ||
+                            dir == TraversalDirection.up;
+                      }
+                    : null,
               ),
               SizedBox(width: tv ? 8 : 6),
               _PanelTab(
@@ -226,8 +308,23 @@ class _TrackSidePanelState extends State<TrackSidePanel> {
                 icon: LucideIcons.captions,
                 on: !audio,
                 isTv: tv,
-                autofocus: !audio,
-                onTap: () => setState(() => audio = false),
+                focusNode: tv ? _subsTabFocus : null,
+                autofocus: tv && !audio,
+                onTap: () => _switchTab(false),
+                onDirection: tv
+                    ? (dir) {
+                        if (dir == TraversalDirection.left) {
+                          _audioTabFocus.requestFocus();
+                          return true;
+                        }
+                        if (dir == TraversalDirection.down) {
+                          _focusFirstOrSelectedRow(list);
+                          return true;
+                        }
+                        return dir == TraversalDirection.right ||
+                            dir == TraversalDirection.up;
+                      }
+                    : null,
               ),
               const Spacer(),
               if (!tv)
@@ -265,7 +362,42 @@ class _TrackSidePanelState extends State<TrackSidePanel> {
                       subtitle: info.subtitle,
                       selected: sel,
                       isTv: tv,
-                      autofocus: sel || i == 0,
+                      focusNode: tv ? _rowNodes[i] : null,
+                      autofocus: false,
+                      onDirection: tv
+                          ? (dir) {
+                              if (dir == TraversalDirection.up) {
+                                if (i == 0) {
+                                  _focusActiveTab();
+                                  return true;
+                                }
+                                if (_rowNodes[i - 1].context != null) {
+                                  _rowNodes[i - 1].requestFocus();
+                                  return true;
+                                }
+                                return false;
+                              }
+                              if (dir == TraversalDirection.down) {
+                                if (i < _rowNodes.length - 1) {
+                                  if (_rowNodes[i + 1].context != null) {
+                                    _rowNodes[i + 1].requestFocus();
+                                    return true;
+                                  }
+                                  return false;
+                                }
+                                return true;
+                              }
+                              if (dir == TraversalDirection.left) {
+                                _switchTab(true);
+                                return true;
+                              }
+                              if (dir == TraversalDirection.right) {
+                                _switchTab(false);
+                                return true;
+                              }
+                              return false;
+                            }
+                          : null,
                       onTap: () => widget.onPick(t),
                     );
                   },
@@ -280,7 +412,15 @@ class _TrackSidePanelState extends State<TrackSidePanel> {
         child: tv
             ? Padding(
                 padding: const EdgeInsets.symmetric(vertical: 40),
-                child: DpadRegion(child: content),
+                child: FocusScope(
+                  node: _panelScope,
+                  autofocus: true,
+                  child: DpadRegion(
+                    horizontalEdge: DpadEdgeBehavior.stop,
+                    verticalEdge: DpadEdgeBehavior.stop,
+                    child: content,
+                  ),
+                ),
               )
             : SafeArea(left: false, child: content),
       ),
@@ -297,6 +437,8 @@ class _PanelTab extends StatelessWidget {
     required this.isTv,
     required this.autofocus,
     required this.onTap,
+    this.focusNode,
+    this.onDirection,
   });
 
   final String label;
@@ -305,57 +447,71 @@ class _PanelTab extends StatelessWidget {
   final bool isTv;
   final bool autofocus;
   final VoidCallback onTap;
+  final FocusNode? focusNode;
+  final DpadDirectionCallback? onDirection;
 
   @override
   Widget build(BuildContext context) {
-    Widget face(bool focused) => Container(
-          padding: EdgeInsets.symmetric(
-            horizontal: isTv ? 14 : 10,
-            vertical: isTv ? 10 : 8,
-          ),
-          decoration: BoxDecoration(
-            color: on
-                ? HomeflixColors.accent.withValues(alpha: 0.16)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
-            border: focused
-                ? Border.all(color: HomeflixColors.textPrimary, width: 1.5)
-                : on
-                    ? Border.all(
-                        color: HomeflixColors.accent.withValues(alpha: 0.6),
-                        width: 1.2,
-                      )
-                    : Border.all(color: Colors.transparent, width: 1.2),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                icon,
-                size: isTv ? 18 : 16,
-                color: on
-                    ? HomeflixColors.textPrimary
-                    : HomeflixColors.textSecondary,
-              ),
-              SizedBox(width: isTv ? 8 : 6),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: isTv ? 16 : 13,
-                  fontWeight: on ? FontWeight.w700 : FontWeight.w500,
-                  color: on
-                      ? HomeflixColors.textPrimary
-                      : HomeflixColors.textSecondary,
+    Widget face(bool focused) => AnimatedScale(
+          scale: focused ? 1.05 : 1.0,
+          duration: const Duration(milliseconds: 120),
+          child: Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: isTv ? 14 : 10,
+              vertical: isTv ? 10 : 8,
+            ),
+            decoration: BoxDecoration(
+              color: focused
+                  ? HomeflixColors.textPrimary
+                  : on
+                      ? HomeflixColors.accent.withValues(alpha: 0.18)
+                      : Colors.transparent,
+              borderRadius: BorderRadius.circular(8),
+              border: focused
+                  ? Border.all(color: HomeflixColors.accent, width: 2.0)
+                  : on
+                      ? Border.all(
+                          color: HomeflixColors.accent.withValues(alpha: 0.7),
+                          width: 1.5,
+                        )
+                      : Border.all(color: Colors.transparent, width: 1.5),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  icon,
+                  size: isTv ? 18 : 16,
+                  color: focused
+                      ? HomeflixColors.background
+                      : on
+                          ? HomeflixColors.textPrimary
+                          : HomeflixColors.textSecondary,
                 ),
-              ),
-            ],
+                SizedBox(width: isTv ? 8 : 6),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: isTv ? 16 : 13,
+                    fontWeight: (on || focused) ? FontWeight.w700 : FontWeight.w500,
+                    color: focused
+                        ? HomeflixColors.background
+                        : on
+                            ? HomeflixColors.textPrimary
+                            : HomeflixColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
           ),
         );
 
     if (isTv) {
       return DpadFocusable(
+        focusNode: focusNode,
         autofocus: autofocus,
         onSelect: onTap,
+        onDirection: onDirection,
         builder: (_, state, _) => face(state.focused),
         child: const SizedBox.shrink(),
       );
@@ -382,6 +538,8 @@ class TrackRow extends StatelessWidget {
     required this.isTv,
     required this.autofocus,
     required this.onTap,
+    this.focusNode,
+    this.onDirection,
   });
 
   final String title;
@@ -390,6 +548,8 @@ class TrackRow extends StatelessWidget {
   final bool isTv;
   final bool autofocus;
   final VoidCallback onTap;
+  final FocusNode? focusNode;
+  final DpadDirectionCallback? onDirection;
 
   @override
   Widget build(BuildContext context) {
@@ -447,8 +607,10 @@ class TrackRow extends StatelessWidget {
     );
     if (isTv) {
       return DpadFocusable(
+        focusNode: focusNode,
         autofocus: autofocus,
         onSelect: onTap,
+        onDirection: onDirection,
         effects: tvFocusEffects(radius: 12, scale: 1.02),
         child: face,
       );

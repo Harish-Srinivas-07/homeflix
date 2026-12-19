@@ -325,8 +325,8 @@ export async function searchTmdb(
   if (!parsed.raw) {
     throw new HttpError(400, 'Missing query parameter q', 'missing_query');
   }
-  if (!env.TMDB_API_KEY) {
-    throw new HttpError(500, 'TMDB_API_KEY is not configured on Worker', 'misconfigured');
+  if (!env.TMDB_API_KEY?.trim()) {
+    return [];
   }
 
   // 0) Direct IMDb ID or IMDb URL lookup (e.g. tt31390406 or https://imdb.com/title/tt31390406/).

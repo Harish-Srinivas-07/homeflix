@@ -7,13 +7,16 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 
+import '../tv/tv_widgets.dart';
+import 'config.dart';
 import 'theme.dart';
 
 class Updater {
-  static const _api =
-      'https://api.github.com/repos/Harish-Srinivas-07/homeflix/releases/latest';
-  static const _changelogUrl =
-      'https://raw.githubusercontent.com/Harish-Srinivas-07/homeflix/master/CHANGELOG.md';
+  static String get _repo => AppConfig.updateRepo.trim();
+  static String get _api =>
+      'https://api.github.com/repos/$_repo/releases/latest';
+  static String get _changelogUrl =>
+      'https://raw.githubusercontent.com/$_repo/${AppConfig.updateBranch}/CHANGELOG.md';
   static const _channel = MethodChannel('com.harish.homeflix/updater');
   static bool _ran = false;
 
@@ -282,10 +285,59 @@ class Updater {
     return (clean != null && clean.isNotEmpty) ? clean : null;
   }
 
-  static Future<void> check(BuildContext context, {required bool isTv}) async {
+  static void _showStatus(
+    BuildContext context,
+    String message, {
+    required bool isTv,
+  }) {
+    if (!context.mounted) return;
+    if (isTv) {
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: HomeflixColors.surface,
+          title: const Text('Check for updates'),
+          content: Text(message),
+          actions: [
+            TvDialogSingleButton(
+              label: 'OK',
+              onSelect: () => Navigator.of(ctx).pop(),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  static Future<void> check(
+    BuildContext context, {
+    required bool isTv,
+    bool manual = false,
+  }) async {
     debugCheckObserver?.call(isTv);
-    if (_ran || !Platform.isAndroid) return;
-    _ran = true;
+    if (!manual && (_ran || !Platform.isAndroid || _repo.isEmpty)) return;
+    if (!manual) _ran = true;
+
+    if (manual && _repo.isEmpty) {
+      _showStatus(
+        context,
+        'Update checks are disabled in this local build.',
+        isTv: isTv,
+      );
+      return;
+    }
+    if (manual && !Platform.isAndroid) {
+      _showStatus(
+        context,
+        'In-app APK updates are only supported on Android.',
+        isTv: isTv,
+      );
+      return;
+    }
 
     try {
       final res = await http
@@ -294,7 +346,16 @@ class Updater {
             headers: const {'Accept': 'application/vnd.github+json'},
           )
           .timeout(const Duration(seconds: 10));
-      if (res.statusCode != 200) return;
+      if (res.statusCode != 200) {
+        if (manual && context.mounted) {
+          _showStatus(
+            context,
+            'Could not check for updates right now (HTTP ${res.statusCode}).',
+            isTv: isTv,
+          );
+        }
+        return;
+      }
 
       final json = jsonDecode(res.body);
       if (json is! Map<String, dynamic>) return;
@@ -302,7 +363,16 @@ class Updater {
       if (tag.isEmpty) return;
 
       final info = await PackageInfo.fromPlatform();
-      if (!isNewer(tag, info.version)) return;
+      if (!isNewer(tag, info.version)) {
+        if (manual && context.mounted) {
+          _showStatus(
+            context,
+            "You're up to date (v${info.version}).",
+            isTv: isTv,
+          );
+        }
+        return;
+      }
 
       final rawAssets = json['assets'];
       if (rawAssets is! List) return;
@@ -312,7 +382,16 @@ class Updater {
         abis,
         isTv: isTv,
       );
-      if (apk == null || !context.mounted) return;
+      if (apk == null || !context.mounted) {
+        if (manual && context.mounted) {
+          _showStatus(
+            context,
+            'Update $tag found, but no matching APK asset was available.',
+            isTv: isTv,
+          );
+        }
+        return;
+      }
 
       final notes = await _fetchChangelogNotes(tag, json['body'] as String?);
       if (!context.mounted) return;
@@ -333,26 +412,43 @@ class Updater {
                   ),
                 )
               : Text(
-                  'A newer version of Homeflix ($tag) is ready to download and install.',
+                  'A newer version of HomeFlix ($tag) is ready to download and install.',
                 ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Later'),
-            ),
-            ElevatedButton(
-              autofocus: true,
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Update now'),
-            ),
-          ],
+          actions: isTv
+              ? [
+                  TvDialogButtonPair(
+                    secondaryLabel: 'Later',
+                    primaryLabel: 'Update now',
+                    primaryBrandAccent: true,
+                    focusPrimaryFirst: true,
+                    onSecondary: () => Navigator.of(ctx).pop(false),
+                    onPrimary: () => Navigator.of(ctx).pop(true),
+                  ),
+                ]
+              : [
+                  TextButton(
+                    onPressed: () => Navigator.of(ctx).pop(false),
+                    child: const Text('Later'),
+                  ),
+                  ElevatedButton(
+                    autofocus: true,
+                    onPressed: () => Navigator.of(ctx).pop(true),
+                    child: const Text('Update now'),
+                  ),
+                ],
         ),
       );
       if (shouldUpdate != true || !context.mounted) return;
 
-      await _install(context, tag, apk);
-    } catch (_) {
-      // Fail silently on startup update checks.
+      await _install(context, tag, apk, isTv: isTv);
+    } catch (e) {
+      if (manual && context.mounted) {
+        _showStatus(
+          context,
+          'Update check failed: $e',
+          isTv: isTv,
+        );
+      }
     }
   }
 
@@ -376,8 +472,9 @@ class Updater {
   static Future<void> _install(
     BuildContext context,
     String tag,
-    Map<String, dynamic> apk,
-  ) async {
+    Map<String, dynamic> apk, {
+    required bool isTv,
+  }) async {
     final nav = Navigator.of(context, rootNavigator: true);
     final messenger = ScaffoldMessenger.maybeOf(context);
     final progress = ValueNotifier<double?>(null);
@@ -399,7 +496,7 @@ class Updater {
       builder: (_) => PopScope(
         canPop: false,
         child: AlertDialog(
-          title: const Text('Updating Homeflix'),
+          title: const Text('Updating HomeFlix'),
           content: ConstrainedBox(
             constraints: const BoxConstraints(minWidth: 260),
             child: ValueListenableBuilder<String>(
@@ -439,15 +536,25 @@ class Updater {
               ),
             ),
           ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                cancelled = true;
-                close();
-              },
-              child: const Text('Cancel'),
-            ),
-          ],
+          actions: isTv
+              ? [
+                  TvDialogSingleButton(
+                    label: 'Cancel',
+                    onSelect: () {
+                      cancelled = true;
+                      close();
+                    },
+                  ),
+                ]
+              : [
+                  TextButton(
+                    onPressed: () {
+                      cancelled = true;
+                      close();
+                    },
+                    child: const Text('Cancel'),
+                  ),
+                ],
         ),
       ),
     );
