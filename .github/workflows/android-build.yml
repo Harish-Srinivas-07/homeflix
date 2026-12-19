@@ -135,6 +135,22 @@ jobs:
             test -s "$APK"
           done
 
+      - name: Build TV APKs (arm64 + armv7)
+        run: >
+          flutter build apk --release --split-per-abi
+          --target-platform android-arm,android-arm64
+          -t lib/main_tv.dart
+          --obfuscate --split-debug-info=build/symbols
+
+      - name: Save TV APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="${{ steps.version.outputs.version }}"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/Homeflix_${V}_tv-arm64-v8a.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist/Homeflix_${V}_tv-armeabi-v7a.apk"
+          ls -l dist
+
       - name: Verify release signatures
         shell: bash
         env:

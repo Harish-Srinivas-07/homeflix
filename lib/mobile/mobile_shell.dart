@@ -45,7 +45,9 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       setState(() => _index = 2);
     });
     _shareService.init();
-    WidgetsBinding.instance.addPostFrameCallback((_) => Updater.check(context));
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => Updater.check(context, isTv: false),
+    );
   }
 
   @override

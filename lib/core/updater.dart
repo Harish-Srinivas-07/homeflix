@@ -17,6 +17,9 @@ class Updater {
   static const _channel = MethodChannel('com.harish.homeflix/updater');
   static bool _ran = false;
 
+  @visibleForTesting
+  static void Function(bool isTv)? debugCheckObserver;
+
   static List<int> _parseVersion(String s) => s
       .trim()
       .replaceFirst(RegExp(r'^[vV]'), '')
@@ -50,8 +53,9 @@ class Updater {
   @visibleForTesting
   static Map<String, dynamic>? selectApkAsset(
     List<Map<String, dynamic>> assets,
-    List<String> supportedAbis,
-  ) {
+    List<String> supportedAbis, {
+    required bool isTv,
+  }) {
     final apks = assets.where((a) {
       final name = a['name'];
       final url = a['browser_download_url'];
@@ -62,23 +66,39 @@ class Updater {
     }).toList();
     if (apks.isEmpty) return null;
 
+    if (isTv) {
+      for (final abi in supportedAbis) {
+        final target = 'tv-${abi.toLowerCase()}';
+        for (final apk in apks) {
+          if ((apk['name'] as String).toLowerCase().contains(target)) {
+            return apk;
+          }
+        }
+      }
+    }
+
+    final candidates = apks
+        .where((a) => !(a['name'] as String).toLowerCase().contains('_tv-'))
+        .toList();
+    if (candidates.isEmpty) return null;
+
     for (final abi in supportedAbis) {
       final lowerAbi = abi.toLowerCase();
-      for (final apk in apks) {
+      for (final apk in candidates) {
         if ((apk['name'] as String).toLowerCase().contains(lowerAbi)) {
           return apk;
         }
       }
     }
 
-    for (final apk in apks) {
+    for (final apk in candidates) {
       if (RegExp(r'universal|\ball\b', caseSensitive: false)
           .hasMatch(apk['name'] as String)) {
         return apk;
       }
     }
 
-    return apks
+    return candidates
             .where(
               (apk) => !RegExp(
                 r'(^|[_-])(arm64-v8a|armeabi-v7a|x86_64|x86)\.apk$',
@@ -86,7 +106,7 @@ class Updater {
               ).hasMatch(apk['name'] as String),
             )
             .firstOrNull ??
-        apks.first;
+        candidates.first;
   }
 
   static Future<List<String>> _supportedAbis() async {
@@ -262,7 +282,8 @@ class Updater {
     return (clean != null && clean.isNotEmpty) ? clean : null;
   }
 
-  static Future<void> check(BuildContext context) async {
+  static Future<void> check(BuildContext context, {required bool isTv}) async {
+    debugCheckObserver?.call(isTv);
     if (_ran || !Platform.isAndroid) return;
     _ran = true;
 
@@ -289,6 +310,7 @@ class Updater {
       final apk = selectApkAsset(
         rawAssets.whereType<Map<String, dynamic>>().toList(),
         abis,
+        isTv: isTv,
       );
       if (apk == null || !context.mounted) return;
 

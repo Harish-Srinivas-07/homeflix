@@ -14,19 +14,29 @@ void main() {
   test('Updater.selectApkAsset prefers matching ABI and rejects untrusted URLs', () {
     final assets = <Map<String, dynamic>>[
       {
-        'name': 'app-armeabi-v7a-release.apk',
+        'name': 'Homeflix_1.1.0_tv-arm64-v8a.apk',
         'browser_download_url':
-            'https://github.com/Harish-Srinivas-07/homeflix/releases/download/v1.1.0/app-armeabi-v7a-release.apk',
+            'https://github.com/Harish-Srinivas-07/homeflix/releases/download/v1.1.0/Homeflix_1.1.0_tv-arm64-v8a.apk',
       },
       {
-        'name': 'app-arm64-v8a-release.apk',
+        'name': 'Homeflix_1.1.0_tv-armeabi-v7a.apk',
         'browser_download_url':
-            'https://github.com/Harish-Srinivas-07/homeflix/releases/download/v1.1.0/app-arm64-v8a-release.apk',
+            'https://github.com/Harish-Srinivas-07/homeflix/releases/download/v1.1.0/Homeflix_1.1.0_tv-armeabi-v7a.apk',
       },
       {
-        'name': 'app-universal-release.apk',
+        'name': 'Homeflix_1.1.0_armeabi-v7a.apk',
         'browser_download_url':
-            'https://evil.example.com/app-universal-release.apk',
+            'https://github.com/Harish-Srinivas-07/homeflix/releases/download/v1.1.0/Homeflix_1.1.0_armeabi-v7a.apk',
+      },
+      {
+        'name': 'Homeflix_1.1.0_arm64-v8a.apk',
+        'browser_download_url':
+            'https://github.com/Harish-Srinivas-07/homeflix/releases/download/v1.1.0/Homeflix_1.1.0_arm64-v8a.apk',
+      },
+      {
+        'name': 'Homeflix_1.1.0_universal.apk',
+        'browser_download_url':
+            'https://evil.example.com/Homeflix_1.1.0_universal.apk',
       },
       {
         'name': 'checksums.txt',
@@ -35,25 +45,60 @@ void main() {
       },
     ];
 
+    // Phone never picks tv-* even when listed first
     expect(
-      Updater.selectApkAsset(assets, ['arm64-v8a', 'armeabi-v7a'])?['name'],
-      'app-arm64-v8a-release.apk',
+      Updater.selectApkAsset(assets, ['arm64-v8a', 'armeabi-v7a'], isTv: false)?['name'],
+      'Homeflix_1.1.0_arm64-v8a.apk',
     );
     expect(
-      Updater.selectApkAsset(assets, ['armeabi-v7a'])?['name'],
-      'app-armeabi-v7a-release.apk',
+      Updater.selectApkAsset(assets, ['armeabi-v7a'], isTv: false)?['name'],
+      'Homeflix_1.1.0_armeabi-v7a.apk',
     );
     expect(
-      Updater.selectApkAsset(assets, ['x86_64'])?['name'],
-      'app-armeabi-v7a-release.apk',
+      Updater.selectApkAsset(assets, ['x86_64'], isTv: false)?['name'],
+      'Homeflix_1.1.0_armeabi-v7a.apk',
     );
     expect(
       Updater.selectApkAsset([
         {
-          'name': 'app-release.apk',
-          'browser_download_url': 'https://evil.example.com/app-release.apk',
+          'name': 'Homeflix_1.1.0_tv-arm64-v8a.apk',
+          'browser_download_url':
+              'https://github.com/Harish-Srinivas-07/homeflix/releases/download/v1.1.0/Homeflix_1.1.0_tv-arm64-v8a.apk',
         },
-      ], ['arm64-v8a']),
+      ], ['arm64-v8a'], isTv: false),
+      isNull,
+    );
+
+    // TV picks tv-arm64 / tv-armeabi-v7a
+    expect(
+      Updater.selectApkAsset(assets, ['arm64-v8a', 'armeabi-v7a'], isTv: true)?['name'],
+      'Homeflix_1.1.0_tv-arm64-v8a.apk',
+    );
+    expect(
+      Updater.selectApkAsset(assets, ['armeabi-v7a'], isTv: true)?['name'],
+      'Homeflix_1.1.0_tv-armeabi-v7a.apk',
+    );
+
+    // TV with no tv-* assets falls back to universal
+    expect(
+      Updater.selectApkAsset([
+        {
+          'name': 'Homeflix_1.1.0_universal.apk',
+          'browser_download_url':
+              'https://github.com/Harish-Srinivas-07/homeflix/releases/download/v1.1.0/Homeflix_1.1.0_universal.apk',
+        },
+      ], ['arm64-v8a'], isTv: true)?['name'],
+      'Homeflix_1.1.0_universal.apk',
+    );
+
+    // Untrusted URL rejected for TV and phone
+    expect(
+      Updater.selectApkAsset([
+        {
+          'name': 'Homeflix_1.1.0_tv-arm64-v8a.apk',
+          'browser_download_url': 'https://evil.example.com/app-tv-release.apk',
+        },
+      ], ['arm64-v8a'], isTv: true),
       isNull,
     );
   });

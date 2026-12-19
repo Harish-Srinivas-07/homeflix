@@ -49,7 +49,9 @@ class _TvUpdaterHostState extends State<_TvUpdaterHost> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => Updater.check(context));
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => Updater.check(context, isTv: true),
+    );
   }
 
   @override
