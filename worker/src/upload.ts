@@ -277,6 +277,13 @@ function resolvePartSize(env: Env): number {
   return DEFAULT_PART_SIZE_BYTES;
 }
 
+function resolveParallel(env: Env, url: string): number {
+  const n = Number.parseInt(env.UPLOAD_PARALLEL ?? '1', 10);
+  let p = Number.isFinite(n) ? Math.min(4, Math.max(1, n)) : 1;
+  if (/seedr\.cc/i.test(url)) p = Math.min(p, 2); // seedr 429s above ~2
+  return p;
+}
+
 function slugifySegment(value: string | null | undefined): string {
   if (!value) return '';
   return value
@@ -645,45 +652,57 @@ async function continueMultipartUpload(
   }
   let bytesDone = completedParts.reduce((acc, p) => acc + p.bytes, 0);
 
-  let partsUploadedThisStep = 0;
-  for (let partNumber = 1; partNumber <= totalParts; partNumber++) {
-    if (completedMap.has(partNumber)) continue;
+  const parallel = resolveParallel(env, job.source_url);
+  const pending: number[] = [];
+  for (let n = 1; n <= totalParts && pending.length < opts.maxParts * parallel; n++) {
+    if (!completedMap.has(n)) pending.push(n);
+  }
 
-    if (partsUploadedThisStep >= opts.maxParts) break;
-    if (partsUploadedThisStep > 0 && Date.now() - opts.startedAt >= opts.maxDurationMs) {
-      break;
-    }
+  const persist = async () => {
+    const ordered = Array.from(completedMap.values()).sort(
+      (a, b) => a.partNumber - b.partNumber,
+    );
+    await env.DB.prepare(
+      "UPDATE jobs SET bytes_done = ?, parts_json = ?, updated_at = datetime('now') WHERE id = ?",
+    )
+      .bind(bytesDone, JSON.stringify(ordered), job.id)
+      .run();
+  };
+
+  const run = (n: number) => {
+    const start = (n - 1) * partSize;
+    const end = Math.min(start + partSize - 1, totalBytes - 1);
+    return uploadRangePart(multipart, n, job.source_url, start, end);
+  };
+
+  for (let i = 0; i < pending.length; i += parallel) {
+    if (i > 0 && Date.now() - opts.startedAt >= opts.maxDurationMs) break;
 
     const latest = await env.DB.prepare('SELECT status FROM jobs WHERE id = ? LIMIT 1')
       .bind(job.id)
       .first<{ status: string }>();
-    if (!latest || (latest.status !== 'running' && latest.status !== 'pending')) {
-      return;
+    if (!latest || (latest.status !== 'running' && latest.status !== 'pending')) return;
+
+    const batch = pending.slice(i, i + parallel);
+    const settled = await Promise.allSettled(batch.map(run));
+    const failed: number[] = [];
+    settled.forEach((r, idx) => {
+      if (r.status === 'fulfilled') {
+        completedMap.set(batch[idx], r.value);
+        bytesDone += r.value.bytes;
+      } else {
+        failed.push(batch[idx]);
+      }
+    });
+    await persist(); // save good parts before any retry
+
+    // fallback: failed parts (429 etc.) retried one by one
+    for (const n of failed) {
+      const rec = await run(n);
+      completedMap.set(n, rec);
+      bytesDone += rec.bytes;
+      await persist();
     }
-
-    const start = (partNumber - 1) * partSize;
-    const end = Math.min(start + partSize - 1, totalBytes - 1);
-    const record = await uploadRangePart(
-      multipart,
-      partNumber,
-      job.source_url,
-      start,
-      end,
-    );
-
-    completedMap.set(partNumber, record);
-    bytesDone += record.bytes;
-    partsUploadedThisStep++;
-
-    const orderedParts = Array.from(completedMap.values()).sort(
-      (a, b) => a.partNumber - b.partNumber,
-    );
-
-    await env.DB.prepare(
-      "UPDATE jobs SET bytes_done = ?, parts_json = ?, updated_at = datetime('now') WHERE id = ?",
-    )
-      .bind(bytesDone, JSON.stringify(orderedParts), job.id)
-      .run();
   }
 
   if (completedMap.size < totalParts) {

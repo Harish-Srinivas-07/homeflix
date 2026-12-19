@@ -12,6 +12,7 @@ import '../admin/admin_uploads_screen.dart';
 import '../core/providers.dart';
 import '../core/share_intent.dart';
 import '../core/theme.dart';
+import '../core/updater.dart';
 import 'mobile_watch_screen.dart';
 
 /// Separate Mobile UI tree: provides Netflix-style Watch playback + Admin
@@ -44,6 +45,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       setState(() => _index = 2);
     });
     _shareService.init();
+    WidgetsBinding.instance.addPostFrameCallback((_) => Updater.check(context));
   }
 
   @override

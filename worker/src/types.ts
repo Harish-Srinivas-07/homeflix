@@ -17,6 +17,7 @@ export interface Env {
   PLAYBACK_URL_TTL_SECONDS?: string;
   PAIR_CODE_TTL_SECONDS?: string;
   UPLOAD_PART_SIZE_BYTES?: string;
+  UPLOAD_PARALLEL?: string;
 }
 
 export interface ItemRow {

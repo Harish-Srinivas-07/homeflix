@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../core/api_client.dart';
 import '../core/models.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
@@ -44,6 +45,10 @@ class _AdminAddVideoScreenState extends ConsumerState<AdminAddVideoScreen> {
   LinkCheckResult? _linkCheck;
   bool _checkingLink = false;
   bool _searchingTmdb = false;
+  bool _tmdbSearched = false;
+  String? _tmdbError;
+  String _lastTmdbQuery = '';
+  int _tmdbSearchSeq = 0;
   bool _uploadingPoster = false;
   bool _startingUpload = false;
   List<TmdbSearchResult> _tmdbResults = const [];
@@ -108,24 +113,48 @@ class _AdminAddVideoScreenState extends ConsumerState<AdminAddVideoScreen> {
     final query = _tmdbCtrl.text.trim().isNotEmpty
         ? _tmdbCtrl.text.trim()
         : _titleCtrl.text.trim();
-    if (query.isEmpty) return;
+    if (query.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a movie or series title to search TMDB.')),
+      );
+      return;
+    }
     final client = ref.read(adminApiClientProvider);
-    if (client == null) return;
+    if (client == null) {
+      setState(() {
+        _tmdbError = 'Worker URL is not configured. Open Setup first.';
+        _tmdbSearched = false;
+        _tmdbResults = const [];
+      });
+      return;
+    }
 
-    setState(() => _searchingTmdb = true);
+    final seq = ++_tmdbSearchSeq;
+    setState(() {
+      _searchingTmdb = true;
+      _tmdbError = null;
+      _lastTmdbQuery = query;
+    });
     try {
       final results = await client.searchTmdb(query);
-      if (!mounted) return;
+      if (!mounted || seq != _tmdbSearchSeq) return;
       setState(() {
         _tmdbResults = results;
+        _tmdbSearched = true;
         _searchingTmdb = false;
       });
     } catch (e) {
-      if (!mounted) return;
-      setState(() => _searchingTmdb = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('TMDB search failed: $e')),
-      );
+      if (!mounted || seq != _tmdbSearchSeq) return;
+      final raw = e is HomeflixApiException ? e.message : e.toString();
+      final message = raw.toLowerCase().startsWith('tmdb search failed')
+          ? raw
+          : 'TMDB search failed: $raw';
+      setState(() {
+        _searchingTmdb = false;
+        _tmdbSearched = false;
+        _tmdbResults = const [];
+        _tmdbError = message;
+      });
     }
   }
 
@@ -148,6 +177,8 @@ class _AdminAddVideoScreenState extends ConsumerState<AdminAddVideoScreen> {
       _posterPreviewUrl = match.posterUrl;
       _backdropUrl = match.backdropUrl;
       _tmdbResults = const [];
+      _tmdbSearched = false;
+      _tmdbError = null;
     });
   }
 
@@ -316,9 +347,11 @@ class _AdminAddVideoScreenState extends ConsumerState<AdminAddVideoScreen> {
             Expanded(
               child: TextField(
                 controller: _tmdbCtrl,
+                textInputAction: TextInputAction.search,
+                onSubmitted: (_) => _searchTmdb(),
                 decoration: const InputDecoration(
                   labelText: 'Search TMDB',
-                  hintText: 'Movie or series title',
+                  hintText: 'Title, year, or IMDb ID (tt...)',
                 ),
               ),
             ),
@@ -341,10 +374,26 @@ class _AdminAddVideoScreenState extends ConsumerState<AdminAddVideoScreen> {
             ),
           ],
         ),
+        if (_tmdbError != null) ...[
+          const SizedBox(height: 10),
+          Text(
+            _tmdbError!,
+            style: const TextStyle(fontSize: 12, color: HomeflixColors.accent),
+          ),
+        ] else if (!_searchingTmdb && _tmdbSearched && _tmdbResults.isEmpty) ...[
+          const SizedBox(height: 10),
+          Text(
+            'No TMDB matches found for "$_lastTmdbQuery". Try searching just the title.',
+            style: const TextStyle(
+              fontSize: 12,
+              color: HomeflixColors.textSecondary,
+            ),
+          ),
+        ],
         if (_tmdbResults.isNotEmpty) ...[
           const SizedBox(height: 10),
           SizedBox(
-            height: 190,
+            height: 204,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: _tmdbResults.length,
@@ -368,16 +417,40 @@ class _AdminAddVideoScreenState extends ConsumerState<AdminAddVideoScreen> {
                               ? CachedNetworkImage(
                                   imageUrl: match.posterUrl!,
                                   fit: BoxFit.cover,
+                                  placeholder: (_, _) => const Center(
+                                    child: Icon(LucideIcons.film, size: 22),
+                                  ),
+                                  errorWidget: (_, _, _) => const Center(
+                                    child: Icon(LucideIcons.film, size: 22),
+                                  ),
                                 )
                               : const Icon(LucideIcons.film, size: 24),
                         ),
                         Padding(
                           padding: const EdgeInsets.all(6),
-                          child: Text(
-                            '${match.title}${match.year != null ? ' (${match.year})' : ''}',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 11),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                match.title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                '${match.kind == ItemKind.episode ? 'TV' : 'Movie'}'
+                                '${match.year != null ? ' · ${match.year}' : ''}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 10,
+                                  color: HomeflixColors.textSecondary,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
@@ -468,6 +541,16 @@ class _AdminAddVideoScreenState extends ConsumerState<AdminAddVideoScreen> {
                   width: 56,
                   height: 84,
                   fit: BoxFit.cover,
+                  placeholder: (_, _) => const SizedBox(
+                    width: 56,
+                    height: 84,
+                    child: Center(child: Icon(LucideIcons.image, size: 20)),
+                  ),
+                  errorWidget: (_, _, _) => const SizedBox(
+                    width: 56,
+                    height: 84,
+                    child: Center(child: Icon(LucideIcons.imageOff, size: 20)),
+                  ),
                 ),
               ),
             if (_posterPreviewUrl != null) const SizedBox(width: 12),

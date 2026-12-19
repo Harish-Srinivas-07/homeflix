@@ -725,3 +725,373 @@ test('Chunked multi-step upload, duplicate Accept-Ranges, cron recovery, and can
     globalThis.fetch = originalFetch;
   }
 });
+
+test('TMDB search handles year/release-tag fallback, exact-title ranking, and error messages', async () => {
+  const env = {
+    MEDIA_BUCKET: createMockR2(),
+    DB: createMockD1(),
+    PAIR_KV: createMockKv(),
+    ADMIN_TOKEN: 'test-admin-secret-token',
+    TMDB_API_KEY: 'test-tmdb-key-123',
+    R2_BUCKET_NAME: 'homeflix-media',
+    R2_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
+    R2_ACCESS_KEY_ID: 'test-access-key',
+    R2_SECRET_ACCESS_KEY: 'test-secret-key',
+    PLAYBACK_URL_TTL_SECONDS: '21600',
+    PAIR_CODE_TTL_SECONDS: '600',
+    UPLOAD_PART_SIZE_BYTES: String(4 * 1024 * 1024),
+  };
+  const ctx = createCtx();
+  const originalFetch = globalThis.fetch;
+
+  globalThis.fetch = async (input) => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    if (url.origin !== 'https://api.themoviedb.org') {
+      return new Response('Unexpected host', { status: 404 });
+    }
+    const q = url.searchParams.get('query');
+    const year = url.searchParams.get('year');
+
+    if (url.pathname === '/3/search/multi' && (q === 'Interstellar 2014' || q === 'Dune.Part.Two.2024.1080p.WEB-DL.mp4')) {
+      return new Response(JSON.stringify({ results: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.pathname === '/3/search/movie' && q === 'Interstellar' && year === '2014') {
+      return new Response(
+        JSON.stringify({
+          results: [
+            {
+              id: 157336,
+              title: 'Interstellar',
+              release_date: '2014-11-05',
+              overview: 'Explorers travel through a wormhole.',
+              genre_ids: [12, 18, 878],
+              poster_path: '/interstellar.jpg',
+              backdrop_path: '/interstellar-bg.jpg',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url.pathname === '/3/search/multi' && q === 'Interstellar') {
+      return new Response(
+        JSON.stringify({
+          results: [
+            {
+              id: 999999,
+              media_type: 'movie',
+              title: 'The Science of Interstellar',
+              release_date: '2015-01-01',
+              overview: 'Doc.',
+              genre_ids: [99],
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url.pathname === '/3/search/movie' && q === 'Dune Part Two' && year === '2024') {
+      return new Response(
+        JSON.stringify({
+          results: [
+            {
+              id: 693134,
+              title: 'Dune: Part Two',
+              release_date: '2024-02-27',
+              overview: 'Follow the mythic journey of Paul Atreides.',
+              genre_ids: [878, 12],
+              poster_path: '/dune2.jpg',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url.pathname === '/3/search/multi' && q === 'Leo') {
+      return new Response(
+        JSON.stringify({
+          results: [
+            {
+              id: 5157,
+              media_type: 'tv',
+              name: 'Ultraman Leo',
+              first_air_date: '1974-04-12',
+              genre_ids: [10759],
+            },
+            {
+              id: 1075794,
+              media_type: 'movie',
+              title: 'Leo',
+              release_date: '2023-10-19',
+              genre_ids: [28, 80],
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url.pathname === '/3/find/tt31390406' && url.searchParams.get('external_source') === 'imdb_id') {
+      return new Response(
+        JSON.stringify({
+          movie_results: [
+            {
+              id: 1234567,
+              title: 'Ramayana',
+              release_date: '2026-11-06',
+              overview: 'Epic adaptation.',
+              genre_ids: [12, 14],
+              poster_path: '/ramayana.jpg',
+            },
+          ],
+          tv_results: [],
+          tv_episode_results: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url.pathname === '/3/search/multi' && q === 'bad-key-test') {
+      return new Response(
+        JSON.stringify({
+          status_code: 7,
+          status_message: 'Invalid API key: You must be granted a valid key.',
+        }),
+        { status: 401, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    return new Response(JSON.stringify({ results: [] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  try {
+    // 1. Year query falls back and ranks matching year first
+    const r1 = await worker.fetch(
+      new Request('https://worker.test/admin/tmdb/search?q=Interstellar%202014', {
+        headers: { Authorization: `Bearer ${env.ADMIN_TOKEN}` },
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(r1.status, 200);
+    const d1 = await r1.json();
+    assert.equal(d1.results[0].tmdb_id, 157336);
+    assert.equal(d1.results[0].year, 2014);
+
+    // 2. Messy release filename falls back and finds movie
+    const r2 = await worker.fetch(
+      new Request(
+        'https://worker.test/admin/tmdb/search?q=Dune.Part.Two.2024.1080p.WEB-DL.mp4',
+        { headers: { Authorization: `Bearer ${env.ADMIN_TOKEN}` } },
+      ),
+      env,
+      ctx,
+    );
+    assert.equal(r2.status, 200);
+    const d2 = await r2.json();
+    assert.equal(d2.results[0].tmdb_id, 693134);
+
+    // 3. Exact title ranks ahead of partial match
+    const r3 = await worker.fetch(
+      new Request('https://worker.test/admin/tmdb/search?q=Leo', {
+        headers: { Authorization: `Bearer ${env.ADMIN_TOKEN}` },
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(r3.status, 200);
+    const d3 = await r3.json();
+    assert.equal(d3.results[0].title, 'Leo');
+    assert.equal(d3.results[0].tmdb_id, 1075794);
+
+    // 4. TMDB error detail surfaces without leaking api_key
+    const r4 = await worker.fetch(
+      new Request('https://worker.test/admin/tmdb/search?q=bad-key-test', {
+        headers: { Authorization: `Bearer ${env.ADMIN_TOKEN}` },
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(r4.status, 502);
+    const d4 = await r4.json();
+    assert.match(d4.error, /Invalid API key/);
+    assert.equal(d4.error.includes(env.TMDB_API_KEY), false);
+
+    // 5. Bare IMDb ID and full IMDb URL use /3/find/{id}?external_source=imdb_id
+    const r5 = await worker.fetch(
+      new Request('https://worker.test/admin/tmdb/search?q=tt31390406', {
+        headers: { Authorization: `Bearer ${env.ADMIN_TOKEN}` },
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(r5.status, 200);
+    const d5 = await r5.json();
+    assert.equal(d5.results[0].tmdb_id, 1234567);
+    assert.equal(d5.results[0].title, 'Ramayana');
+
+    const r6 = await worker.fetch(
+      new Request(
+        'https://worker.test/admin/tmdb/search?q=' +
+          encodeURIComponent('https://www.imdb.com/title/tt31390406/?ref_=nv_sr_srsg_0'),
+        { headers: { Authorization: `Bearer ${env.ADMIN_TOKEN}` } },
+      ),
+      env,
+      ctx,
+    );
+    assert.equal(r6.status, 200);
+    const d6 = await r6.json();
+    assert.equal(d6.results[0].tmdb_id, 1234567);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Parallel upload batches concurrently, caps seedr.cc at 2, and retries failed parts sequentially', async () => {
+  const partSize = 5 * 1024 * 1024; // 5 MiB (minimum R2 non-final part size)
+  const totalBytes = partSize * 3 + 1024; // 4 parts
+  const fullData = new Uint8Array(totalBytes);
+  fullData.fill(42);
+
+  async function runScenario(sourceUrl, envParallel) {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const partAttempts = new Map();
+    const originalFetch = globalThis.fetch;
+
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input.url;
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const range = new Headers(init?.headers).get('Range');
+
+      if (method === 'HEAD') {
+        return new Response(null, {
+          status: 200,
+          headers: {
+            'Content-Length': String(totalBytes),
+            'Content-Type': 'video/mp4',
+            'Accept-Ranges': 'bytes',
+          },
+        });
+      }
+
+      if (range === 'bytes=0-65535') {
+        return new Response(fullData.subarray(0, 65536), {
+          status: 206,
+          headers: {
+            'Content-Range': `bytes 0-65535/${totalBytes}`,
+            'Content-Length': '65536',
+          },
+        });
+      }
+
+      const match = /^bytes=(\d+)-(\d+)$/.exec(range ?? '');
+      if (match) {
+        const start = Number(match[1]);
+        const end = Number(match[2]);
+        const partNum = Math.floor(start / partSize) + 1;
+        const attempt = (partAttempts.get(partNum) ?? 0) + 1;
+        partAttempts.set(partNum, attempt);
+
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((r) => setTimeout(r, 20));
+        try {
+          // Force part 2 to fail with 429 on its first 3 attempts (initial run retries),
+          // then succeed on the sequential fallback pass.
+          if (sourceUrl.includes('retry.example.com') && partNum === 2 && attempt <= 3) {
+            return new Response('Too Many Requests', { status: 429 });
+          }
+          const slice = fullData.subarray(start, end + 1);
+          return new Response(slice, {
+            status: 206,
+            headers: {
+              'Content-Range': `bytes ${start}-${end}/${totalBytes}`,
+              'Content-Length': String(slice.byteLength),
+            },
+          });
+        } finally {
+          inFlight--;
+        }
+      }
+
+      return new Response(`Unexpected ${method} ${url}`, { status: 404 });
+    };
+
+    try {
+      const env = {
+        MEDIA_BUCKET: createMockR2(),
+        DB: createMockD1(),
+        PAIR_KV: createMockKv(),
+        ADMIN_TOKEN: 'test-admin-secret-token',
+        TMDB_API_KEY: 'test-tmdb-key',
+        R2_BUCKET_NAME: 'homeflix-media',
+        R2_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
+        R2_ACCESS_KEY_ID: 'test-access-key',
+        R2_SECRET_ACCESS_KEY: 'test-secret-key',
+        PLAYBACK_URL_TTL_SECONDS: '21600',
+        PAIR_CODE_TTL_SECONDS: '600',
+        UPLOAD_PART_SIZE_BYTES: String(partSize),
+        UPLOAD_PARALLEL: envParallel,
+      };
+      const ctx = createCtx();
+
+      const startRes = await worker.fetch(
+        new Request('https://worker.test/admin/upload', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${env.ADMIN_TOKEN}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            source_url: sourceUrl,
+            kind: 'movie',
+            title: 'Parallel Test',
+          }),
+        }),
+        env,
+        ctx,
+      );
+      assert.equal(startRes.status, 202);
+      const { job } = await startRes.json();
+      await ctx.flush();
+
+      let current = job;
+      for (let i = 0; i < 6 && current.status !== 'completed'; i++) {
+        const stepRes = await worker.fetch(
+          new Request(`https://worker.test/admin/jobs/${job.id}/step`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${env.ADMIN_TOKEN}` },
+          }),
+          env,
+          ctx,
+        );
+        assert.equal(stepRes.status, 200);
+        current = (await stepRes.json()).job;
+      }
+
+      assert.equal(current.status, 'completed');
+      assert.equal(current.bytes_done, totalBytes);
+      return { maxInFlight, partAttempts };
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  }
+
+  // 1) Generic host uses UPLOAD_PARALLEL=3 concurrently
+  const normal = await runScenario('https://cdn.example.com/movie.mp4', '3');
+  assert.equal(normal.maxInFlight, 3);
+
+  // 2) seedr.cc is capped at 2 even when UPLOAD_PARALLEL=4
+  const seedr = await runScenario('https://fr1.seedr.cc/movie.mp4', '4');
+  assert.equal(seedr.maxInFlight, 2);
+
+  // 3) Failed part is retried sequentially after good parts persist
+  const retry = await runScenario('https://retry.example.com/movie.mp4', '3');
+  assert.equal(retry.maxInFlight, 3);
+  assert.ok((retry.partAttempts.get(2) ?? 0) >= 4);
+});

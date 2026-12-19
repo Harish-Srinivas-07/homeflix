@@ -207,44 +207,382 @@ class _MobilePlayerScreenState extends ConsumerState<MobilePlayerScreen> {
     return widget.seriesEpisodes[idx + 1];
   }
 
+  static const _languageNames = <String, String>{
+    'en': 'English',
+    'eng': 'English',
+    'hi': 'Hindi',
+    'hin': 'Hindi',
+    'ta': 'Tamil',
+    'tam': 'Tamil',
+    'te': 'Telugu',
+    'tel': 'Telugu',
+    'ml': 'Malayalam',
+    'mal': 'Malayalam',
+    'kn': 'Kannada',
+    'kan': 'Kannada',
+    'bn': 'Bengali',
+    'ben': 'Bengali',
+    'mr': 'Marathi',
+    'mar': 'Marathi',
+    'pa': 'Punjabi',
+    'pan': 'Punjabi',
+    'ja': 'Japanese',
+    'jpn': 'Japanese',
+    'ko': 'Korean',
+    'kor': 'Korean',
+    'es': 'Spanish',
+    'spa': 'Spanish',
+    'fr': 'French',
+    'fra': 'French',
+    'fre': 'French',
+    'de': 'German',
+    'deu': 'German',
+    'ger': 'German',
+    'it': 'Italian',
+    'ita': 'Italian',
+    'pt': 'Portuguese',
+    'por': 'Portuguese',
+    'ru': 'Russian',
+    'rus': 'Russian',
+    'zh': 'Chinese',
+    'zho': 'Chinese',
+    'chi': 'Chinese',
+    'ar': 'Arabic',
+    'ara': 'Arabic',
+    'tr': 'Turkish',
+    'tur': 'Turkish',
+    'th': 'Thai',
+    'tha': 'Thai',
+    'id': 'Indonesian',
+    'ind': 'Indonesian',
+    'vi': 'Vietnamese',
+    'vie': 'Vietnamese',
+    'und': 'Unknown',
+  };
+
+  String? _humanizeLanguage(String? code) {
+    final clean = code?.trim().toLowerCase();
+    if (clean == null || clean.isEmpty) return null;
+    if (_languageNames.containsKey(clean)) return _languageNames[clean];
+    final prefix = clean.split(RegExp(r'[-_]')).first;
+    if (_languageNames.containsKey(prefix)) return _languageNames[prefix];
+    return clean.toUpperCase();
+  }
+
+  String? _formatChannels(String? channels, int? count) {
+    final ch = channels?.trim().toLowerCase();
+    if (ch != null && ch.isNotEmpty) {
+      if (ch == 'mono' || ch == '1.0') return 'Mono';
+      if (ch == 'stereo' || ch == '2.0') return 'Stereo';
+      if (ch.contains('5.1')) return '5.1';
+      if (ch.contains('7.1')) return '7.1';
+    }
+    if (count == 1) return 'Mono';
+    if (count == 2) return 'Stereo';
+    if (count == 6) return '5.1';
+    if (count == 8) return '7.1';
+    if (count != null && count > 0) return '$count ch';
+    return null;
+  }
+
+  ({String title, String? subtitle}) _describeTrack(
+    Object track,
+    int number,
+    bool audio,
+  ) {
+    if (track is AudioTrack) {
+      if (track.id == 'no') {
+        return (title: 'Off (Mute)', subtitle: 'Disable audio output');
+      }
+      if (track.id == 'auto') {
+        return (
+          title: 'Auto (Default)',
+          subtitle: 'Let the player choose the best track',
+        );
+      }
+      final rawTitle = track.title?.trim();
+      final lang = _humanizeLanguage(track.language);
+      final title = (rawTitle != null && rawTitle.isNotEmpty)
+          ? rawTitle
+          : (lang ?? 'Audio Track $number');
+      final details = <String>[
+        if (lang != null && !title.toLowerCase().contains(lang.toLowerCase()))
+          lang,
+        if (_formatChannels(track.channels, track.channelscount) != null)
+          _formatChannels(track.channels, track.channelscount)!,
+        if (track.codec != null && track.codec!.trim().isNotEmpty)
+          track.codec!.trim().toUpperCase(),
+        if (track.isDefault == true) 'Default',
+      ];
+      return (
+        title: title,
+        subtitle: details.isEmpty ? null : details.join(' · '),
+      );
+    }
+
+    if (track is SubtitleTrack) {
+      if (track.id == 'no') {
+        return (title: 'Off', subtitle: 'Hide subtitles');
+      }
+      if (track.id == 'auto') {
+        return (
+          title: 'Auto (Default)',
+          subtitle: 'Show default subtitles if available',
+        );
+      }
+      final rawTitle = track.title?.trim();
+      final lang = _humanizeLanguage(track.language);
+      final title = (rawTitle != null && rawTitle.isNotEmpty)
+          ? rawTitle
+          : (lang ?? 'Subtitle $number');
+      final details = <String>[
+        if (lang != null && !title.toLowerCase().contains(lang.toLowerCase()))
+          lang,
+        if (track.codec != null && track.codec!.trim().isNotEmpty)
+          track.codec!.trim().toUpperCase(),
+        if (track.isDefault == true) 'Default',
+      ];
+      return (
+        title: title,
+        subtitle: details.isEmpty ? null : details.join(' · '),
+      );
+    }
+
+    return (title: 'Track $number', subtitle: null);
+  }
+
   Future<void> _showTrackSheet({required bool audio}) async {
-    final list = audio ? _tracks.audio : _tracks.subtitle;
-    if (list.isEmpty) return;
+    final rawList = audio ? _tracks.audio : _tracks.subtitle;
+    if (rawList.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            audio
+                ? 'No audio tracks available for this video.'
+                : 'No subtitles available for this video.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    // Put Off / Auto first so users immediately understand the choices,
+    // followed by the actual embedded/external tracks.
+    final list = <Object>[
+      ...rawList.where((t) {
+        final id = t is AudioTrack
+            ? t.id
+            : t is SubtitleTrack
+                ? t.id
+                : '';
+        return id == 'no';
+      }),
+      ...rawList.where((t) {
+        final id = t is AudioTrack
+            ? t.id
+            : t is SubtitleTrack
+                ? t.id
+                : '';
+        return id == 'auto';
+      }),
+      ...rawList.where((t) {
+        final id = t is AudioTrack
+            ? t.id
+            : t is SubtitleTrack
+                ? t.id
+                : '';
+        return id != 'no' && id != 'auto';
+      }),
+    ];
+
+    final realCount = list.where((t) {
+      final id = t is AudioTrack
+          ? t.id
+          : t is SubtitleTrack
+              ? t.id
+              : '';
+      return id != 'no' && id != 'auto';
+    }).length;
 
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: HomeflixColors.surface,
-      builder: (ctx) => SafeArea(
-        child: ListView.builder(
-          shrinkWrap: true,
-          itemCount: list.length,
-          itemBuilder: (_, index) {
-            final track = list[index];
-            final selected = audio
-                ? track == _selectedTracks.audio
-                : track == _selectedTracks.subtitle;
-            final title = track is AudioTrack
-                ? (track.title ?? track.language ?? track.id)
-                : track is SubtitleTrack
-                    ? (track.title ?? track.language ?? track.id)
-                    : 'Track';
-            return ListTile(
-              title: Text(title),
-              trailing: selected
-                  ? const Icon(LucideIcons.check, color: HomeflixColors.accent)
-                  : null,
-              onTap: () {
-                if (audio && track is AudioTrack) {
-                  _engine.setAudioTrack(track);
-                } else if (!audio && track is SubtitleTrack) {
-                  _engine.setSubtitleTrack(track);
-                }
-                Navigator.of(ctx).pop();
-              },
-            );
-          },
-        ),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
+      builder: (ctx) {
+        final maxSheetHeight = MediaQuery.sizeOf(ctx).height * 0.72;
+
+        return SafeArea(
+          top: false,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxSheetHeight),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 10),
+                Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: HomeflixColors.divider,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 12, 12),
+                  child: Row(
+                    children: [
+                      Icon(
+                        audio ? LucideIcons.volume2 : LucideIcons.captions,
+                        size: 20,
+                        color: HomeflixColors.accent,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              audio ? 'Audio' : 'Subtitles',
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                                color: HomeflixColors.textPrimary,
+                              ),
+                            ),
+                            Text(
+                              realCount == 1
+                                  ? '1 track available'
+                                  : '$realCount tracks available',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: HomeflixColors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Close',
+                        onPressed: () => Navigator.of(ctx).pop(),
+                        icon: const Icon(LucideIcons.x, size: 20),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1, color: HomeflixColors.divider),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                    itemCount: list.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (_, index) {
+                      final track = list[index];
+                      final trackNumber = list
+                          .take(index + 1)
+                          .where((t) {
+                            final id = t is AudioTrack
+                                ? t.id
+                                : t is SubtitleTrack
+                                    ? t.id
+                                    : '';
+                            return id != 'no' && id != 'auto';
+                          })
+                          .length;
+                      final selected = audio
+                          ? track == _selectedTracks.audio
+                          : track == _selectedTracks.subtitle;
+                      final info = _describeTrack(track, trackNumber, audio);
+
+                      return Material(
+                        color: selected
+                            ? HomeflixColors.accent.withValues(alpha: 0.14)
+                            : HomeflixColors.surfaceElevated,
+                        borderRadius: BorderRadius.circular(12),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () {
+                            if (audio && track is AudioTrack) {
+                              _engine.setAudioTrack(track);
+                            } else if (!audio && track is SubtitleTrack) {
+                              _engine.setSubtitleTrack(track);
+                            }
+                            Navigator.of(ctx).pop();
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 12,
+                            ),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: selected
+                                    ? HomeflixColors.accent
+                                    : Colors.transparent,
+                                width: 1.2,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        info.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: selected
+                                              ? FontWeight.w700
+                                              : FontWeight.w500,
+                                          color: HomeflixColors.textPrimary,
+                                        ),
+                                      ),
+                                      if (info.subtitle != null) ...[
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          info.subtitle!,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            color: HomeflixColors.textSecondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Icon(
+                                  selected
+                                      ? LucideIcons.circleCheck
+                                      : LucideIcons.circle,
+                                  size: 20,
+                                  color: selected
+                                      ? HomeflixColors.accent
+                                      : HomeflixColors.textSecondary,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
     _scheduleOverlayHide();
   }
@@ -287,10 +625,24 @@ class _MobilePlayerScreenState extends ConsumerState<MobilePlayerScreen> {
           fit: StackFit.expand,
           children: [
             _engine.buildVideo(),
-            if (_buffering && _error == null)
-              const Center(
-                child: CircularProgressIndicator(
-                  color: HomeflixColors.accent,
+            if (!_overlayVisible && _buffering && _error == null)
+              Center(
+                child: Container(
+                  width: 64,
+                  height: 64,
+                  decoration: const BoxDecoration(
+                    color: Color(0x99000000),
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: const SizedBox(
+                    width: 28,
+                    height: 28,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 3,
+                      color: Colors.white,
+                    ),
+                  ),
                 ),
               ),
             if (_error != null)
@@ -385,21 +737,41 @@ class _MobilePlayerScreenState extends ConsumerState<MobilePlayerScreen> {
                                   _seekBy(const Duration(seconds: -10)),
                             ),
                             const SizedBox(width: 24),
-                            IconButton(
-                              iconSize: 44,
-                              icon: Icon(
-                                _playing
-                                    ? LucideIcons.circlePause
-                                    : LucideIcons.circlePlay,
+                            SizedBox(
+                              width: 64,
+                              height: 64,
+                              child: Material(
                                 color: HomeflixColors.accent,
+                                shape: const CircleBorder(),
+                                child: InkWell(
+                                  customBorder: const CircleBorder(),
+                                  onTap: () async {
+                                    await _engine.playOrPause();
+                                    if (!_engine.isPlaying) {
+                                      await _saveProgress();
+                                    }
+                                    _scheduleOverlayHide();
+                                  },
+                                  child: Center(
+                                    child: (_buffering && _error == null)
+                                        ? const SizedBox(
+                                            width: 26,
+                                            height: 26,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 3,
+                                              color: Colors.white,
+                                            ),
+                                          )
+                                        : Icon(
+                                            _playing
+                                                ? LucideIcons.pause
+                                                : LucideIcons.play,
+                                            size: 28,
+                                            color: Colors.white,
+                                          ),
+                                  ),
+                                ),
                               ),
-                              onPressed: () async {
-                                await _engine.playOrPause();
-                                if (!_engine.isPlaying) {
-                                  await _saveProgress();
-                                }
-                                _scheduleOverlayHide();
-                              },
                             ),
                             const SizedBox(width: 24),
                             IconButton(

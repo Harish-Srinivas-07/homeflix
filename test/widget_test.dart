@@ -643,4 +643,58 @@ void main() {
     expect(find.text('Stopped by user'), findsOneWidget);
     expect(find.text('Retry Upload'), findsOneWidget);
   });
+
+  testWidgets('AdminAddVideoScreen shows TMDB empty and error states',
+      (tester) async {
+    final dio = Dio(BaseOptions(baseUrl: 'https://mock-worker.local'));
+    dio.httpClientAdapter = _StubDioAdapter((options) async {
+      if (options.path == '/admin/tmdb/search') {
+        final q = options.queryParameters['q'] as String? ?? '';
+        if (q == 'failme') {
+          return _jsonBody(
+            {'error': 'TMDB search failed with status 502'},
+            502,
+          );
+        }
+        return _jsonBody({'results': []});
+      }
+      return _jsonBody({}, 404);
+    });
+
+    final client = HomeflixApiClient(
+      baseUrl: 'https://mock-worker.local',
+      dio: dio,
+      adminToken: 'mock-admin-token',
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          adminApiClientProvider.overrideWithValue(client),
+        ],
+        child: MaterialApp(
+          theme: HomeflixTheme.dark(),
+          home: const Scaffold(body: AdminAddVideoScreen()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final searchField = find.widgetWithText(TextField, 'Search TMDB');
+    await tester.enterText(searchField, 'nonexistentmovie999');
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Search'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('No TMDB matches found for "nonexistentmovie999"'),
+      findsOneWidget,
+    );
+
+    await tester.enterText(searchField, 'failme');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('TMDB search failed with status 502'),
+      findsOneWidget,
+    );
+  });
 }

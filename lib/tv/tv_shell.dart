@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/providers.dart';
 import '../core/theme.dart';
+import '../core/updater.dart';
 import '../env.dart';
 import 'tv_home_screen.dart';
 import 'tv_pairing_screen.dart';
@@ -22,12 +23,35 @@ class TvShell extends ConsumerWidget {
       debugShowCheckedModeBanner: false,
       theme: HomeflixTheme.dark(isTv: true),
       builder: Dpad.wrap(),
-      home: credsAsync.when(
-        loading: () => const HomeflixSplashView(),
-        error: (_, _) => const TvPairingScreen(),
-        data: (creds) =>
-            creds.isPaired ? const TvHomeScreen() : const TvPairingScreen(),
+      home: _TvUpdaterHost(
+        child: credsAsync.when(
+          loading: () => const HomeflixSplashView(),
+          error: (_, _) => const TvPairingScreen(),
+          data: (creds) =>
+              creds.isPaired ? const TvHomeScreen() : const TvPairingScreen(),
+        ),
       ),
     );
   }
+}
+
+/// Lives inside MaterialApp so Updater dialogs have a valid Navigator context.
+class _TvUpdaterHost extends StatefulWidget {
+  const _TvUpdaterHost({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_TvUpdaterHost> createState() => _TvUpdaterHostState();
+}
+
+class _TvUpdaterHostState extends State<_TvUpdaterHost> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => Updater.check(context));
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

@@ -30,6 +30,9 @@ class _FakePlaybackEngine implements PlaybackEngine {
 
   final List<({String url, Duration? start, bool play})> openCalls = [];
   final List<Duration> seekCalls = [];
+  AudioTrack? lastAudioTrack;
+  SubtitleTrack? lastSubtitleTrack;
+  Track _selectedTracks = const Track();
   bool stopped = false;
   bool disposed = false;
   bool _playing = false;
@@ -60,6 +63,8 @@ class _FakePlaybackEngine implements PlaybackEngine {
     Duration? buffer,
     bool? buffering,
     bool? playing,
+    Tracks? tracks,
+    Track? selectedTrack,
     String? error,
   }) {
     if (duration != null) _durationCtrl.add(duration);
@@ -69,6 +74,13 @@ class _FakePlaybackEngine implements PlaybackEngine {
     if (playing != null) {
       _playing = playing;
       _playingCtrl.add(playing);
+    }
+    if (tracks != null) {
+      _tracksCtrl.add(tracks);
+    }
+    if (selectedTrack != null) {
+      _selectedTracks = selectedTrack;
+      _trackCtrl.add(selectedTrack);
     }
     if (error != null) _errorCtrl.add(error);
   }
@@ -93,10 +105,26 @@ class _FakePlaybackEngine implements PlaybackEngine {
   }
 
   @override
-  Future<void> setAudioTrack(AudioTrack track) async {}
+  Future<void> setAudioTrack(AudioTrack track) async {
+    lastAudioTrack = track;
+    _selectedTracks = Track(
+      video: _selectedTracks.video,
+      audio: track,
+      subtitle: _selectedTracks.subtitle,
+    );
+    _trackCtrl.add(_selectedTracks);
+  }
 
   @override
-  Future<void> setSubtitleTrack(SubtitleTrack track) async {}
+  Future<void> setSubtitleTrack(SubtitleTrack track) async {
+    lastSubtitleTrack = track;
+    _selectedTracks = Track(
+      video: _selectedTracks.video,
+      audio: _selectedTracks.audio,
+      subtitle: track,
+    );
+    _trackCtrl.add(_selectedTracks);
+  }
 
   @override
   Future<void> stop() async {
@@ -350,10 +378,79 @@ void main() {
       duration: const Duration(seconds: 600),
       position: const Duration(seconds: 45),
       buffer: const Duration(seconds: 70),
-      buffering: false,
+      buffering: true,
       playing: true,
+      tracks: Tracks(
+        audio: [
+          AudioTrack.no(),
+          AudioTrack.auto(),
+          const AudioTrack(
+            '1',
+            null,
+            'eng',
+            channels: '5.1',
+            codec: 'aac',
+            isDefault: true,
+          ),
+          const AudioTrack(
+            '2',
+            'Director Commentary',
+            'hin',
+            channelscount: 2,
+            codec: 'eac3',
+          ),
+        ],
+        subtitle: [
+          SubtitleTrack.no(),
+          SubtitleTrack.auto(),
+          const SubtitleTrack('1', null, 'eng', codec: 'subrip'),
+        ],
+      ),
+      selectedTrack: const Track(
+        audio: AudioTrack(
+          '1',
+          null,
+          'eng',
+          channels: '5.1',
+          codec: 'aac',
+          isDefault: true,
+        ),
+        subtitle: SubtitleTrack('1', null, 'eng', codec: 'subrip'),
+      ),
     );
     await tester.pump();
+
+    // Buffering renders a single spinner inside the Play/Pause button (not floating above)
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byIcon(LucideIcons.pause), findsNothing);
+
+    engine.emitState(buffering: false);
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.byIcon(LucideIcons.pause), findsOneWidget);
+
+    // Redesigned mobile Audio bottom sheet
+    await tester.tap(find.text('Audio'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 tracks available'), findsOneWidget);
+    expect(find.text('Off (Mute)'), findsOneWidget);
+    expect(find.text('Auto (Default)'), findsOneWidget);
+    expect(find.text('English'), findsOneWidget);
+    expect(find.text('5.1 · AAC · Default'), findsOneWidget);
+    await tester.tap(find.text('Director Commentary'));
+    await tester.pumpAndSettle();
+    expect(engine.lastAudioTrack?.id, '2');
+
+    // Redesigned mobile Subtitles bottom sheet
+    await tester.tap(find.text('Subtitles'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 track available'), findsOneWidget);
+    expect(find.text('Off'), findsOneWidget);
+    expect(find.text('Hide subtitles'), findsOneWidget);
+    expect(find.text('English'), findsOneWidget);
+    await tester.tap(find.text('Off'));
+    await tester.pumpAndSettle();
+    expect(engine.lastSubtitleTrack?.id, 'no');
 
     await tester.tap(find.byIcon(LucideIcons.rotateCw));
     await tester.pump();

@@ -485,7 +485,7 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
             fit: StackFit.expand,
             children: [
               _engine.buildVideo(),
-              if (_buffering && _error == null)
+              if (!_overlayVisible && _buffering && _error == null)
                 const Center(
                   child: CircularProgressIndicator(
                     color: HomeflixColors.accent,
@@ -723,13 +723,23 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Icon(
-                                        _playing
-                                            ? LucideIcons.pause
-                                            : LucideIcons.play,
-                                        size: 20,
-                                        color: HomeflixColors.background,
-                                      ),
+                                      if (_buffering && _error == null)
+                                        const SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2.5,
+                                            color: HomeflixColors.background,
+                                          ),
+                                        )
+                                      else
+                                        Icon(
+                                          _playing
+                                              ? LucideIcons.pause
+                                              : LucideIcons.play,
+                                          size: 20,
+                                          color: HomeflixColors.background,
+                                        ),
                                       const SizedBox(width: 8),
                                       Text(
                                         _playing ? 'Pause' : 'Play',
