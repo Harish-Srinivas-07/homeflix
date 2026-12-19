@@ -270,31 +270,78 @@ void main() {
     expect(engine.openCalls.first.url, contains('movies/m1.mp4?v=1'));
     expect(engine.openCalls.first.start, const Duration(seconds: 120));
 
-    // 2. Buffer stream & buffering indicator update cleanly
+    // 2. Buffer badge hidden when buffered ahead >= 10s
     engine.emitState(
       duration: const Duration(seconds: 600),
       position: const Duration(seconds: 120),
       buffer: const Duration(seconds: 145),
       buffering: false,
       playing: true,
+      tracks: Tracks(
+        audio: [
+          AudioTrack.no(),
+          AudioTrack.auto(),
+          const AudioTrack('1', null, 'eng', channels: '5.1', codec: 'aac'),
+        ],
+        subtitle: [
+          SubtitleTrack.no(),
+          SubtitleTrack.auto(),
+          const SubtitleTrack('1', null, 'eng', codec: 'subrip'),
+        ],
+      ),
+      selectedTrack: const Track(
+        audio: AudioTrack('1', null, 'eng', channels: '5.1', codec: 'aac'),
+        subtitle: SubtitleTrack('1', null, 'eng', codec: 'subrip'),
+      ),
     );
     await tester.pump();
-    expect(find.text('Buffer +25s'), findsOneWidget);
+    await tester.pump();
+    expect(find.text('Buffer +25s'), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsNothing);
 
+    // Movie shows only -10, Play, +10 in center cluster (no prev/next)
+    expect(find.byKey(const Key('player_prev')), findsNothing);
+    expect(find.byKey(const Key('player_next')), findsNothing);
+    expect(find.byKey(const Key('player_back10')), findsOneWidget);
+    expect(find.byKey(const Key('player_play')), findsOneWidget);
+    expect(find.byKey(const Key('player_fwd10')), findsOneWidget);
+
+    // Low buffer (< 10s ahead) shows badge
+    engine.emitState(buffer: const Duration(seconds: 126));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Buffer +6s'), findsOneWidget);
+
     // Trigger buffering spinner when Wi-Fi stalls
-    engine.emitState(buffering: true);
+    engine.emitState(buffering: true, buffer: const Duration(seconds: 145));
+    await tester.pump();
     await tester.pump();
     expect(find.text('Buffering...'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
     engine.emitState(buffering: false);
     await tester.pump();
+    await tester.pump();
 
-    // 3. Back hides overlay first without exiting
+    // Open Audio & Subtitles side panel; picking a track keeps panel open
+    await tester.tap(find.byKey(const Key('player_audio_subs')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('track_panel')), findsOneWidget);
+    await tester.tap(find.text('Off (Mute)'));
+    await tester.pump();
+    expect(engine.lastAudioTrack?.id, 'no');
+    expect(find.byKey(const Key('track_panel')), findsOneWidget);
+
+    // Back closes panel first (restores overlay), second Back hides overlay
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('track_panel')), findsNothing);
+    expect(find.byKey(const Key('player_play')), findsOneWidget);
+
+    // 3. Back hides overlay without exiting
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
-    expect(find.text('Pause'), findsNothing);
+    expect(find.byKey(const Key('player_play')), findsNothing);
     expect(find.byType(PlayerScreen), findsOneWidget);
 
     // 4. Hidden-overlay Right tap skips +10s
@@ -364,6 +411,10 @@ void main() {
       dio: dio,
       deviceToken: 'tv-token',
     );
+
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
 
     await tester.pumpWidget(
       ProviderScope(
@@ -448,45 +499,60 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.byIcon(LucideIcons.pause), findsOneWidget);
 
-    // Redesigned mobile Audio bottom sheet
-    await tester.tap(find.text('Audio'));
+    // Side panel: Audio & Subtitles tabs; picking keeps panel open
+    await tester.tap(find.byKey(const Key('player_audio_subs')));
     await tester.pumpAndSettle();
-    expect(find.text('2 tracks available'), findsOneWidget);
+    expect(find.byKey(const Key('track_panel')), findsOneWidget);
     expect(find.text('Off (Mute)'), findsOneWidget);
     expect(find.text('Auto (Default)'), findsOneWidget);
     expect(find.text('English'), findsOneWidget);
     expect(find.text('5.1 · AAC · Default'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Director Commentary'),
+      100,
+      scrollable: find.descendant(
+        of: find.byType(ListView),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Director Commentary'));
-    await tester.pumpAndSettle();
+    await tester.pump();
     expect(engine.lastAudioTrack?.id, '2');
+    expect(find.byKey(const Key('track_panel')), findsOneWidget);
 
-    // Redesigned mobile Subtitles bottom sheet
-    await tester.tap(find.text('Subtitles'));
+    // Switch to Subtitles tab inside the same open panel
+    await tester.tap(find.byKey(const Key('panel_tab_subtitles')));
     await tester.pumpAndSettle();
-    expect(find.text('1 track available'), findsOneWidget);
     expect(find.text('Off'), findsOneWidget);
     expect(find.text('Hide subtitles'), findsOneWidget);
     expect(find.text('English'), findsOneWidget);
     await tester.tap(find.text('Off'));
-    await tester.pumpAndSettle();
+    await tester.pump();
     expect(engine.lastSubtitleTrack?.id, 'no');
+    expect(find.byKey(const Key('track_panel')), findsOneWidget);
 
-    await tester.tap(find.byIcon(LucideIcons.rotateCw));
+    // Close panel via X button
+    await tester.tap(find.byKey(const Key('panel_close')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('track_panel')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('player_fwd10')));
     await tester.pump();
     expect(engine.seekCalls.last, const Duration(seconds: 55));
 
     // Tap toggles overlay off, then back on (wait past kDoubleTapTimeout)
-    await tester.tapAt(const Offset(200, 120));
+    await tester.tapAt(const Offset(200, 100));
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.text('Pause'), findsNothing);
-    await tester.tapAt(const Offset(200, 120));
+    expect(find.byKey(const Key('player_play')), findsNothing);
+    await tester.tapAt(const Offset(200, 100));
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.text('Pause'), findsOneWidget);
+    expect(find.byKey(const Key('player_play')), findsOneWidget);
 
     // Double-tap right side skips +10s
-    await tester.tapAt(const Offset(650, 120));
+    await tester.tapAt(const Offset(650, 100));
     await tester.pump(const Duration(milliseconds: 50));
-    await tester.tapAt(const Offset(650, 120));
+    await tester.tapAt(const Offset(650, 100));
     await tester.pump(const Duration(milliseconds: 350));
     expect(engine.seekCalls.last, const Duration(seconds: 65));
 

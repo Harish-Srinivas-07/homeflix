@@ -167,177 +167,207 @@ List<Object> orderTracks(List<Object> rawList) => <Object>[
       }),
     ];
 
-Future<void> showTrackPicker(
-  BuildContext context, {
-  required bool audio,
-  required Tracks tracks,
-  required Track selected,
-  required bool isTv,
-  required void Function(Object track) onPick,
-}) async {
-  final raw = audio ? tracks.audio : tracks.subtitle;
-  if (raw.isEmpty) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          audio ? 'No audio tracks available.' : 'No subtitles available.',
-        ),
-      ),
-    );
-    return;
-  }
-  final list = orderTracks(raw);
-  Widget body(BuildContext ctx) => TrackList(
-        audio: audio,
-        list: list,
-        selected: selected,
-        isTv: isTv,
-        onPick: (t) {
-          onPick(t);
-          Navigator.of(ctx).pop();
-        },
-        onClose: () => Navigator.of(ctx).pop(),
-      );
-  if (isTv) {
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: HomeflixColors.surface,
-        child: SizedBox(width: 520, child: body(ctx)),
-      ),
-    );
-  } else {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: HomeflixColors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        top: false,
-        child: ConstrainedBox(
-          constraints:
-              BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.72),
-          child: body(ctx),
-        ),
-      ),
-    );
-  }
-}
-
-class TrackList extends StatelessWidget {
-  const TrackList({
-    super.key,
-    required this.audio,
-    required this.list,
-    required this.selected,
-    required this.isTv,
-    required this.onPick,
-    required this.onClose,
-  });
-
-  final bool audio;
-  final List<Object> list;
-  final Track selected;
-  final bool isTv;
-  final void Function(Object track) onPick;
-  final VoidCallback onClose;
-
-  @override
-  Widget build(BuildContext context) {
-    final realCount = list.where((t) {
+int trackNumber(List<Object> list, int index) =>
+    list.take(index + 1).where((t) {
       final id = _trackId(t);
       return id != 'no' && id != 'auto';
     }).length;
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
+class TrackSidePanel extends StatefulWidget {
+  const TrackSidePanel({
+    super.key,
+    required this.tracks,
+    required this.selected,
+    required this.isTv,
+    required this.initialAudio,
+    required this.onPick,
+    required this.onClose,
+  });
+
+  final Tracks tracks;
+  final Track selected;
+  final bool isTv;
+  final bool initialAudio;
+  final void Function(Object) onPick;
+  final VoidCallback onClose;
+
+  @override
+  State<TrackSidePanel> createState() => _TrackSidePanelState();
+}
+
+class _TrackSidePanelState extends State<TrackSidePanel> {
+  late bool audio = widget.initialAudio;
+
+  @override
+  Widget build(BuildContext context) {
+    final list = orderTracks(
+      audio ? widget.tracks.audio : widget.tracks.subtitle,
+    );
+    final tv = widget.isTv;
+    final content = Column(
       children: [
-        if (!isTv) ...[
-          const SizedBox(height: 10),
-          Container(
-            width: 36,
-            height: 4,
-            decoration: BoxDecoration(
-              color: HomeflixColors.divider,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-        ],
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 12, 12),
+          padding: EdgeInsets.fromLTRB(tv ? 16 : 12, tv ? 16 : 12, 6, 8),
           child: Row(
             children: [
-              Icon(
-                audio ? LucideIcons.volume2 : LucideIcons.captions,
-                size: 20,
-                color: HomeflixColors.accent,
+              _PanelTab(
+                key: const Key('panel_tab_audio'),
+                label: 'Audio',
+                icon: LucideIcons.volume2,
+                on: audio,
+                isTv: tv,
+                autofocus: audio,
+                onTap: () => setState(() => audio = true),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      audio ? 'Audio' : 'Subtitles',
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        color: HomeflixColors.textPrimary,
-                      ),
-                    ),
-                    Text(
-                      realCount == 1
-                          ? '1 track available'
-                          : '$realCount tracks available',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: HomeflixColors.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
+              SizedBox(width: tv ? 8 : 6),
+              _PanelTab(
+                key: const Key('panel_tab_subtitles'),
+                label: 'Subtitles',
+                icon: LucideIcons.captions,
+                on: !audio,
+                isTv: tv,
+                autofocus: !audio,
+                onTap: () => setState(() => audio = false),
               ),
-              if (!isTv)
+              const Spacer(),
+              if (!tv)
                 IconButton(
+                  key: const Key('panel_close'),
                   tooltip: 'Close',
-                  onPressed: onClose,
+                  visualDensity: VisualDensity.compact,
                   icon: const Icon(LucideIcons.x, size: 20),
+                  onPressed: widget.onClose,
                 ),
             ],
           ),
         ),
         const Divider(height: 1, color: HomeflixColors.divider),
-        Flexible(
-          child: ListView.separated(
-            shrinkWrap: true,
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-            itemCount: list.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 8),
-            itemBuilder: (_, index) {
-              final track = list[index];
-              final trackNumber = list.take(index + 1).where((t) {
-                final id = _trackId(t);
-                return id != 'no' && id != 'auto';
-              }).length;
-              final isSelected = audio
-                  ? track == selected.audio
-                  : track == selected.subtitle;
-              final info = describeTrack(track, trackNumber, audio);
-
-              return TrackRow(
-                title: info.title,
-                subtitle: info.subtitle,
-                selected: isSelected,
-                isTv: isTv,
-                autofocus: isSelected || index == 0,
-                onTap: () => onPick(track),
-              );
-            },
-          ),
+        Expanded(
+          child: list.isEmpty
+              ? Center(
+                  child: Text(
+                    audio ? 'No audio tracks' : 'No subtitles',
+                    style: const TextStyle(color: HomeflixColors.textSecondary),
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.all(16),
+                  itemCount: list.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (_, i) {
+                    final t = list[i];
+                    final sel = audio
+                        ? t == widget.selected.audio
+                        : t == widget.selected.subtitle;
+                    final info = describeTrack(t, trackNumber(list, i), audio);
+                    return TrackRow(
+                      title: info.title,
+                      subtitle: info.subtitle,
+                      selected: sel,
+                      isTv: tv,
+                      autofocus: sel || i == 0,
+                      onTap: () => widget.onPick(t),
+                    );
+                  },
+                ),
         ),
       ],
+    );
+    return Material(
+      color: const Color(0xF2141414),
+      child: SizedBox(
+        width: tv ? 460 : 360,
+        child: tv
+            ? Padding(
+                padding: const EdgeInsets.symmetric(vertical: 40),
+                child: DpadRegion(child: content),
+              )
+            : SafeArea(left: false, child: content),
+      ),
+    );
+  }
+}
+
+class _PanelTab extends StatelessWidget {
+  const _PanelTab({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.on,
+    required this.isTv,
+    required this.autofocus,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final bool on;
+  final bool isTv;
+  final bool autofocus;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget face(bool focused) => Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: isTv ? 14 : 10,
+            vertical: isTv ? 10 : 8,
+          ),
+          decoration: BoxDecoration(
+            color: on
+                ? HomeflixColors.accent.withValues(alpha: 0.16)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+            border: focused
+                ? Border.all(color: HomeflixColors.textPrimary, width: 1.5)
+                : on
+                    ? Border.all(
+                        color: HomeflixColors.accent.withValues(alpha: 0.6),
+                        width: 1.2,
+                      )
+                    : Border.all(color: Colors.transparent, width: 1.2),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: isTv ? 18 : 16,
+                color: on
+                    ? HomeflixColors.textPrimary
+                    : HomeflixColors.textSecondary,
+              ),
+              SizedBox(width: isTv ? 8 : 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: isTv ? 16 : 13,
+                  fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+                  color: on
+                      ? HomeflixColors.textPrimary
+                      : HomeflixColors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        );
+
+    if (isTv) {
+      return DpadFocusable(
+        autofocus: autofocus,
+        onSelect: onTap,
+        builder: (_, state, _) => face(state.focused),
+        child: const SizedBox.shrink(),
+      );
+    }
+
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: onTap,
+        child: face(false),
+      ),
     );
   }
 }

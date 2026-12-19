@@ -37,6 +37,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   final _playFocus = FocusNode(debugLabel: 'player_play');
 
   bool overlay = true;
+  bool panelOpen = false;
+  bool panelAudio = true;
   Timer? _hide, _badgeTimer;
   bool scrubbing = false;
   Duration scrubTarget = Duration.zero;
@@ -66,7 +68,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         DeviceOrientation.landscapeRight,
       ]);
     }
-    _showOverlay();
+    _showOverlay(focusPlay: true);
   }
 
   void _showOverlay({bool focusPlay = false}) {
@@ -78,7 +80,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       });
     }
     _hide = Timer(Duration(seconds: isTv ? 5 : 4), () {
-      if (mounted && c.playing && !scrubbing && dragPos == null) {
+      if (mounted && c.playing && !scrubbing && dragPos == null && !panelOpen) {
         setState(() => overlay = false);
         _root.requestFocus();
       }
@@ -146,11 +148,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   KeyEventResult _handleRootKeyEvent(FocusNode node, KeyEvent event) {
     final key = event.logicalKey;
 
-    // Back hides overlay first; second press exits player & saves position.
+    // Back closes panel first, then hides overlay, then exits player & saves position.
     if (key == LogicalKeyboardKey.goBack ||
         key == LogicalKeyboardKey.escape ||
         key == LogicalKeyboardKey.browserBack) {
       if (event is KeyDownEvent) {
+        if (panelOpen) {
+          _closePanel();
+          return KeyEventResult.handled;
+        }
         if (overlay) {
           _hide?.cancel();
           setState(() => overlay = false);
@@ -161,6 +167,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       }
       return KeyEventResult.handled;
     }
+
+    if (panelOpen) return KeyEventResult.ignored;
 
     // Dedicated media transport keys work in any overlay state.
     if (key == LogicalKeyboardKey.mediaPlayPause ||
@@ -230,16 +238,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     return KeyEventResult.ignored;
   }
 
-  Future<void> _pick({required bool audio}) async {
+  void _openPanel() {
     _hide?.cancel();
-    await showTrackPicker(
-      context,
-      audio: audio,
-      tracks: c.tracks,
-      selected: c.selected,
-      isTv: isTv,
-      onPick: c.pickTrack,
-    );
+    setState(() {
+      panelOpen = true;
+      overlay = false;
+    });
+  }
+
+  void _closePanel() {
+    setState(() => panelOpen = false);
     _showOverlay(focusPlay: true);
   }
 
@@ -296,62 +304,174 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     );
   }
 
-  Widget _controls() {
-    final row = Wrap(
-      spacing: 12,
-      runSpacing: 8,
+  Widget _phoneCenter() => Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          if (c.previousEpisode != null) ...[
+            IconButton(
+              key: const Key('player_prev'),
+              tooltip: 'Previous',
+              iconSize: 32,
+              color: Colors.white,
+              onPressed: () => c.playEpisode(c.previousEpisode!),
+              icon: const Icon(LucideIcons.skipBack),
+            ),
+            const SizedBox(width: 24),
+          ],
+          IconButton(
+            key: const Key('player_back10'),
+            tooltip: '-10s',
+            iconSize: 40,
+            color: Colors.white,
+            onPressed: () => _skip(-10),
+            icon: const Icon(LucideIcons.rotateCcw),
+          ),
+          const SizedBox(width: 32),
+          IconButton(
+            key: const Key('player_play'),
+            tooltip: c.playing ? 'Pause' : 'Play',
+            iconSize: 64,
+            color: Colors.white,
+            onPressed: _togglePlay,
+            icon: (c.buffering && c.error == null)
+                ? const SizedBox(
+                    width: 48,
+                    height: 48,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 3,
+                      color: Colors.white,
+                    ),
+                  )
+                : Icon(c.playing ? LucideIcons.pause : LucideIcons.play),
+          ),
+          const SizedBox(width: 32),
+          IconButton(
+            key: const Key('player_fwd10'),
+            tooltip: '+10s',
+            iconSize: 40,
+            color: Colors.white,
+            onPressed: () => _skip(10),
+            icon: const Icon(LucideIcons.rotateCw),
+          ),
+          if (c.nextEpisode != null) ...[
+            const SizedBox(width: 24),
+            IconButton(
+              key: const Key('player_next'),
+              tooltip: 'Next',
+              iconSize: 32,
+              color: Colors.white,
+              onPressed: () => c.playEpisode(c.nextEpisode!),
+              icon: const Icon(LucideIcons.skipForward),
+            ),
+          ],
+        ],
+      );
+
+  Widget _tvCenter() => DpadRegion(
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (c.previousEpisode != null) ...[
+              TvIconButton(
+                key: const Key('player_prev'),
+                label: 'Previous',
+                icon: LucideIcons.skipBack,
+                onTap: () => c.playEpisode(c.previousEpisode!),
+              ),
+              const SizedBox(width: 28),
+            ],
+            TvIconButton(
+              key: const Key('player_back10'),
+              label: '-10s',
+              icon: LucideIcons.rotateCcw,
+              onTap: () => _skip(-10),
+            ),
+            const SizedBox(width: 28),
+            TvIconButton(
+              key: const Key('player_play'),
+              focusNode: _playFocus,
+              autofocus: true,
+              primary: true,
+              loading: c.buffering && c.error == null,
+              label: c.playing ? 'Pause' : 'Play',
+              icon: c.playing ? LucideIcons.pause : LucideIcons.play,
+              onTap: _togglePlay,
+            ),
+            const SizedBox(width: 28),
+            TvIconButton(
+              key: const Key('player_fwd10'),
+              label: '+10s',
+              icon: LucideIcons.rotateCw,
+              onTap: () => _skip(10),
+            ),
+            if (c.nextEpisode != null) ...[
+              const SizedBox(width: 28),
+              TvIconButton(
+                key: const Key('player_next'),
+                label: 'Next',
+                icon: LucideIcons.skipForward,
+                onTap: () => c.playEpisode(c.nextEpisode!),
+              ),
+            ],
+          ],
+        ),
+      );
+
+  Widget _bottomRow() {
+    if (isTv) {
+      return DpadRegion(
+        child: Row(
+          children: [
+            const Spacer(),
+            TvIconButton(
+              key: const Key('player_audio_subs'),
+              label: 'Audio & Subtitles',
+              icon: LucideIcons.captions,
+              showLabel: true,
+              onTap: _openPanel,
+            ),
+          ],
+        ),
+      );
+    }
+    return Row(
       children: [
-        PlayerButton(
-          isTv: isTv,
-          primary: true,
-          autofocus: true,
-          focusNode: _playFocus,
-          label: c.playing ? 'Pause' : 'Play',
-          icon: c.playing ? LucideIcons.pause : LucideIcons.play,
-          loading: c.buffering && c.error == null,
-          onTap: _togglePlay,
-        ),
-        if (c.previousEpisode != null)
-          PlayerButton(
-            isTv: isTv,
-            label: 'Previous',
-            icon: LucideIcons.skipBack,
-            onTap: () => c.playEpisode(c.previousEpisode!),
+        const Spacer(),
+        Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            key: const Key('player_audio_subs'),
+            borderRadius: BorderRadius.circular(8),
+            onTap: _openPanel,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      LucideIcons.captions,
+                      size: 20,
+                      color: HomeflixColors.textPrimary,
+                    ),
+                    SizedBox(width: 8),
+                    Text(
+                      'Audio & Subtitles',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: HomeflixColors.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
-        PlayerButton(
-          isTv: isTv,
-          label: '-10s',
-          icon: LucideIcons.rotateCcw,
-          onTap: () => _skip(-10),
         ),
-        PlayerButton(
-          isTv: isTv,
-          label: '+10s',
-          icon: LucideIcons.rotateCw,
-          onTap: () => _skip(10),
-        ),
-        PlayerButton(
-          isTv: isTv,
-          label: 'Audio',
-          icon: LucideIcons.volume2,
-          onTap: () => _pick(audio: true),
-        ),
-        PlayerButton(
-          isTv: isTv,
-          label: 'Subtitles',
-          icon: LucideIcons.captions,
-          onTap: () => _pick(audio: false),
-        ),
-        if (c.nextEpisode != null)
-          PlayerButton(
-            isTv: isTv,
-            label: 'Next',
-            icon: LucideIcons.skipForward,
-            onTap: () => c.playEpisode(c.nextEpisode!),
-          ),
       ],
     );
-    return isTv ? DpadRegion(child: row) : row;
   }
 
   @override
@@ -359,12 +479,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final shown = scrubbing ? scrubTarget : (dragPos ?? c.position);
     final remaining = c.duration > shown ? c.duration - shown : Duration.zero;
     final ahead = (c.buffered - c.position).inSeconds.clamp(0, 999);
-    final t = isTv ? 1.0 : 0.75;
+    final showBadge = c.buffering || ahead < 10;
+    final titleSize = isTv ? 28.0 : 19.0;
+    final epSize = isTv ? 18.0 : 12.0;
+    final timeSize = isTv ? 20.0 : 12.0;
 
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
+        if (panelOpen) {
+          _closePanel();
+          return;
+        }
         (isTv && overlay) ? _hideNow() : _exit();
       },
       child: Focus(
@@ -392,7 +519,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   child: c.engine.buildVideo(),
                 ),
               ),
-                if (!overlay && c.buffering && c.error == null)
+                if (!overlay && !panelOpen && c.buffering && c.error == null)
                   const Center(
                     child: CircularProgressIndicator(
                       color: HomeflixColors.accent,
@@ -400,7 +527,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                     ),
                   ),
                 if (badge != null)
-                  Center(child: _Badge(text: badge!, size: 24 * t)),
+                  Center(child: _Badge(text: badge!, size: isTv ? 24 : 18)),
                 if (c.error != null)
                   Center(
                     child: _ErrorPanel(
@@ -449,7 +576,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        fontSize: 26 * t,
+                                        fontSize: titleSize,
                                         fontWeight: FontWeight.w700,
                                         color: HomeflixColors.textPrimary,
                                       ),
@@ -458,37 +585,40 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                       Text(
                                         c.currentItem.episodeLabel!,
                                         style: TextStyle(
-                                          fontSize: 15 * t,
+                                          fontSize: epSize,
                                           color: HomeflixColors.textSecondary,
                                         ),
                                       ),
                                   ],
                                 ),
                               ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: HomeflixColors.surface,
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Text(
-                                  c.buffering
-                                      ? 'Buffering...'
-                                      : 'Buffer +${ahead}s',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: c.buffering
-                                        ? HomeflixColors.warning
-                                        : HomeflixColors.matchGreen,
+                              if (showBadge)
+                                Container(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: isTv ? 14 : 10,
+                                    vertical: isTv ? 7 : 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: HomeflixColors.surface,
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text(
+                                    c.buffering
+                                        ? 'Buffering...'
+                                        : 'Buffer +${ahead}s',
+                                    style: TextStyle(
+                                      fontSize: isTv ? 16 : 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: c.buffering
+                                          ? HomeflixColors.warning
+                                          : HomeflixColors.matchGreen,
+                                    ),
                                   ),
                                 ),
-                              ),
                             ],
                           ),
+                          const Spacer(),
+                          isTv ? _tvCenter() : _phoneCenter(),
                           const Spacer(),
                           _bar(shown),
                           Row(
@@ -497,7 +627,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                               Text(
                                 formatDuration(shown),
                                 style: TextStyle(
-                                  fontSize: 14 * t,
+                                  fontSize: timeSize,
                                   fontWeight: FontWeight.w600,
                                   color: HomeflixColors.textPrimary,
                                 ),
@@ -505,19 +635,50 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                               Text(
                                 '-${formatDuration(remaining)}',
                                 style: TextStyle(
-                                  fontSize: 14 * t,
+                                  fontSize: timeSize,
                                   fontWeight: FontWeight.w600,
                                   color: HomeflixColors.textSecondary,
                                 ),
                               ),
                             ],
                           ),
-                          SizedBox(height: 12 * t),
-                          _controls(),
+                          SizedBox(height: isTv ? 12 : 4),
+                          _bottomRow(),
                         ],
                       ),
                     ),
                   ],
+                if (panelOpen) ...[
+                  Positioned.fill(
+                    child: GestureDetector(
+                      onTap: _closePanel,
+                      child: const ColoredBox(color: Color(0x73000000)),
+                    ),
+                  ),
+                  Positioned(
+                    right: 0,
+                    top: 0,
+                    bottom: 0,
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween(begin: 1, end: 0),
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      builder: (_, v, child) => FractionalTranslation(
+                        translation: Offset(v, 0),
+                        child: child,
+                      ),
+                      child: TrackSidePanel(
+                        key: const Key('track_panel'),
+                        tracks: c.tracks,
+                        selected: c.selected,
+                        isTv: isTv,
+                        initialAudio: panelAudio,
+                        onPick: c.pickTrack,
+                        onClose: _closePanel,
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
         ),
@@ -630,6 +791,94 @@ class PlayerProgressBar extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class TvIconButton extends StatelessWidget {
+  const TvIconButton({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.onTap,
+    this.primary = false,
+    this.loading = false,
+    this.autofocus = false,
+    this.focusNode,
+    this.showLabel = false,
+  });
+
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
+  final bool primary, loading, autofocus, showLabel;
+  final FocusNode? focusNode;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = primary ? 84.0 : 64.0;
+    return Semantics(
+      button: true,
+      label: label,
+      child: DpadFocusable(
+        focusNode: focusNode,
+        autofocus: autofocus,
+        entry: primary,
+        onSelect: onTap,
+        builder: (ctx, s, _) {
+          final f = s.focused;
+          final fg = f ? HomeflixColors.background : HomeflixColors.textPrimary;
+          return AnimatedScale(
+            scale: f ? 1.1 : 1.0,
+            duration: const Duration(milliseconds: 140),
+            child: Container(
+              width: showLabel ? null : size,
+              height: size,
+              padding: showLabel
+                  ? const EdgeInsets.symmetric(horizontal: 22)
+                  : null,
+              decoration: BoxDecoration(
+                color: f
+                    ? HomeflixColors.textPrimary
+                    : Colors.black.withValues(alpha: 0.35),
+                shape: showLabel ? BoxShape.rectangle : BoxShape.circle,
+                borderRadius:
+                    showLabel ? BorderRadius.circular(size / 2) : null,
+                border:
+                    f ? Border.all(color: HomeflixColors.accent, width: 2) : null,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  loading
+                      ? SizedBox(
+                          width: size * 0.4,
+                          height: size * 0.4,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 3,
+                            color: fg,
+                          ),
+                        )
+                      : Icon(icon, size: size * 0.45, color: fg),
+                  if (showLabel) ...[
+                    const SizedBox(width: 10),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        color: fg,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+        child: const SizedBox.shrink(),
+      ),
     );
   }
 }
@@ -782,6 +1031,7 @@ class _ErrorPanel extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           PlayerButton(
+            key: const Key('player_retry'),
             isTv: isTv,
             label: 'Retry',
             icon: LucideIcons.refreshCw,

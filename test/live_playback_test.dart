@@ -16,6 +16,7 @@ import 'package:homeflix/core/providers.dart';
 import 'package:homeflix/core/storage.dart';
 import 'package:homeflix/core/theme.dart';
 import 'package:homeflix/player/player_screen.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:media_kit/media_kit.dart';
 
 const _liveVideoUrl = 'https://media.w3.org/2010/05/sintel/trailer.mp4';
@@ -294,27 +295,28 @@ void main() {
       await tester.pump();
 
       expect(find.text('Sintel Trailer'), findsOneWidget);
-      expect(find.text('Pause'), findsOneWidget);
-      expect(find.text('Buffer +17s'), findsOneWidget);
+      expect(find.byIcon(LucideIcons.pause), findsOneWidget);
+      // Buffer badge is hidden when buffered ahead >= 10s
+      expect(find.text('Buffer +17s'), findsNothing);
 
       // Pause via media Play/Pause key -> overlay button updates to Play & saves progress
       await tester.sendKeyEvent(LogicalKeyboardKey.mediaPlayPause);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 20));
       expect(engine.isPlaying, isFalse);
-      expect(find.text('Play'), findsOneWidget);
+      expect(find.byIcon(LucideIcons.play), findsOneWidget);
       expect(savedPositions, contains(5));
 
       // Resume via media Play/Pause key -> overlay button updates back to Pause
       await tester.sendKeyEvent(LogicalKeyboardKey.mediaPlayPause);
       await tester.pump();
       expect(engine.isPlaying, isTrue);
-      expect(find.text('Pause'), findsOneWidget);
+      expect(find.byIcon(LucideIcons.pause), findsOneWidget);
 
       // Hide overlay with Back/Escape, then hold-scrub forward and release
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
-      expect(find.text('Pause'), findsNothing);
+      expect(find.byKey(const Key('player_play')), findsNothing);
 
       await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowRight);
       await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowRight);
