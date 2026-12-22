@@ -21,6 +21,25 @@ final playbackEngineFactoryProvider = Provider<PlaybackEngine Function()>((ref) 
       );
 });
 
+/// Stream source last picked in the player (`true` = Worker, `false` = R2
+/// direct, `null` = build default). The shells load it at app start so the
+/// player can read it synchronously and playback never waits on storage.
+class PreferWorkerStreamNotifier extends AsyncNotifier<bool?> {
+  @override
+  Future<bool?> build() =>
+      ref.read(secureStorageProvider).readPreferWorkerStream();
+
+  Future<void> save(bool value) {
+    state = AsyncData(value);
+    return ref.read(secureStorageProvider).savePreferWorkerStream(value);
+  }
+}
+
+final preferWorkerStreamProvider =
+    AsyncNotifierProvider<PreferWorkerStreamNotifier, bool?>(
+  PreferWorkerStreamNotifier.new,
+);
+
 class AdminCredentialsNotifier extends AsyncNotifier<AdminCredentials> {
   @override
   Future<AdminCredentials> build() {
@@ -66,13 +85,17 @@ class TvCredentialsNotifier extends AsyncNotifier<TvCredentials> {
 
   Future<void> setWorkerUrl(String workerUrl) async {
     final normalized = workerUrl.trim().replaceAll(RegExp(r'/+$'), '');
-    await ref.read(secureStorageProvider).saveTvWorkerUrl(normalized);
+    final storage = ref.read(secureStorageProvider);
     final current = state.value;
+    // A token belongs to one Worker; never send it to another.
+    final sameServer = current?.workerUrl == normalized;
+    if (!sameServer) await storage.clearTvCredentials();
+    await storage.saveTvWorkerUrl(normalized);
     state = AsyncData(
       TvCredentials(
         workerUrl: normalized,
-        deviceToken: current?.deviceToken,
-        deviceId: current?.deviceId,
+        deviceToken: sameServer ? current?.deviceToken : null,
+        deviceId: sameServer ? current?.deviceId : null,
       ),
     );
   }

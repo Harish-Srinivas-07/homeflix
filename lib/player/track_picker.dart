@@ -182,6 +182,7 @@ class TrackSidePanel extends StatefulWidget {
     required this.initialAudio,
     required this.onPick,
     required this.onClose,
+    this.onAddSubtitle,
   });
 
   final Tracks tracks;
@@ -190,6 +191,9 @@ class TrackSidePanel extends StatefulWidget {
   final bool initialAudio;
   final void Function(Object) onPick;
   final VoidCallback onClose;
+
+  /// Phone only: pick a .srt/.vtt file. TVs get files added from the phone.
+  final VoidCallback? onAddSubtitle;
 
   @override
   State<TrackSidePanel> createState() => _TrackSidePanelState();
@@ -403,6 +407,31 @@ class _TrackSidePanelState extends State<TrackSidePanel> {
                   },
                 ),
         ),
+        if (!audio && widget.onAddSubtitle != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+            child: SizedBox(
+              width: double.infinity,
+              height: 46,
+              child: OutlinedButton.icon(
+                key: const Key('panel_add_subtitle'),
+                onPressed: widget.onAddSubtitle,
+                icon: const Icon(LucideIcons.plus, size: 18),
+                label: const Text('Add subtitle file'),
+              ),
+            ),
+          )
+        else if (!audio && tv)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 4, 20, 8),
+            child: Text(
+              'To add a .srt file, open Library in HomeFlix on your phone.',
+              style: TextStyle(
+                fontSize: 13,
+                color: HomeflixColors.textSecondary,
+              ),
+            ),
+          ),
       ],
     );
     return Material(

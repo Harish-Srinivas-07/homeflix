@@ -74,6 +74,28 @@ export interface ProgressRow {
   updated_at: string;
 }
 
+export interface SubtitleRow {
+  id: string;
+  item_id: string;
+  label: string;
+  language: string | null;
+  r2_key: string;
+  created_at: string;
+}
+
+export interface TorrentRow {
+  hash: string;
+  name: string;
+  magnet: string;
+  size_bytes: number | null;
+  file_index: number | null;
+  file_name: string | null;
+  position_s: number;
+  duration_s: number | null;
+  added_at: string;
+  watched_at: string | null;
+}
+
 export interface CompletedPartRecord {
   partNumber: number;
   etag: string;

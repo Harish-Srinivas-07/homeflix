@@ -60,7 +60,7 @@ class _FakePlaybackEngine implements PlaybackEngine {
   bool get isPlaying => _playing;
 
   @override
-  bool get prefersWorkerStream => false;
+  bool prefersWorkerStream = false;
 
   void emitState({
     Duration? position,

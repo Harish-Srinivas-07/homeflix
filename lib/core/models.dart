@@ -1,3 +1,5 @@
+import 'subtitle_file.dart';
+
 enum ItemKind {
   movie,
   episode;
@@ -344,6 +346,19 @@ class PairingPollResponse {
   }
 }
 
+typedef IntroTimes = ({Duration start, Duration end});
+
+/// Where the player gets its video and saves the position: the Worker, or a
+/// torrent on this device.
+abstract interface class PlaybackSource {
+  Future<PlaybackSession> getPlaybackSession(
+    String itemId, {
+    bool preferWorkerStream = false,
+  });
+
+  Future<void> saveProgress(String itemId, int positionS);
+}
+
 class PlaybackSession {
   const PlaybackSession({
     required this.itemId,
@@ -351,6 +366,8 @@ class PlaybackSession {
     required this.expiresAt,
     required this.ttlS,
     required this.positionS,
+    this.subtitles = const [],
+    this.intro,
   });
 
   final String itemId;
@@ -359,6 +376,16 @@ class PlaybackSession {
   final int ttlS;
   final int positionS;
 
+  /// Subtitle files saved for this video (empty on older Workers).
+  final List<ExternalSubtitle> subtitles;
+
+  /// Where this season's intro starts and ends, when someone marked it.
+  final IntroTimes? intro;
+
+  /// True when [url] is the Worker's signed `/stream` route. The Worker also
+  /// returns this for a direct request when it has no R2 signing keys.
+  bool get isWorkerStream => Uri.tryParse(url)?.path == '/stream';
+
   factory PlaybackSession.fromJson(Map<String, dynamic> json) {
     return PlaybackSession(
       itemId: json['item_id'] as String,
@@ -366,6 +393,18 @@ class PlaybackSession {
       expiresAt: (json['expires_at'] as String?) ?? '',
       ttlS: (json['ttl_s'] as num?)?.toInt() ?? 21600,
       positionS: (json['position_s'] as num?)?.toInt() ?? 0,
+      subtitles: [
+        if (json['subtitles'] case final List<dynamic> raw)
+          for (final s in raw.whereType<Map<String, dynamic>>())
+            if (s['url'] is String) ExternalSubtitle.fromJson(s),
+      ],
+      intro: switch (json['intro']) {
+        {'start_s': final num start, 'end_s': final num end} => (
+            start: Duration(seconds: start.toInt()),
+            end: Duration(seconds: end.toInt()),
+          ),
+        _ => null,
+      },
     );
   }
 }

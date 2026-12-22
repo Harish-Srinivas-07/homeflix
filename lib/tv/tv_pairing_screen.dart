@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../core/api_client.dart';
 import '../core/config.dart';
 import '../core/models.dart';
 import '../core/providers.dart';
@@ -28,6 +29,12 @@ class _TvPairingScreenState extends ConsumerState<TvPairingScreen> {
   String? _error;
   bool _loading = true;
   Timer? _pollTimer;
+
+  /// Bumped whenever setup or pairing restarts, so late replies are ignored.
+  int _flow = 0;
+  int _polls = 0;
+  int _renewals = 0;
+  bool _expired = false;
 
   @override
   void initState() {
@@ -60,11 +67,13 @@ class _TvPairingScreenState extends ConsumerState<TvPairingScreen> {
   }
 
   Future<void> _startServerSetup() async {
+    final flow = ++_flow;
     _pollTimer?.cancel();
     await _setupServer?.stop();
     _setupServer = null;
-    if (!mounted) return;
+    if (!mounted || flow != _flow) return;
     setState(() {
+      _expired = false;
       _needsServerSetup = true;
       _loading = true;
       _error = null;
@@ -77,7 +86,7 @@ class _TvPairingScreenState extends ConsumerState<TvPairingScreen> {
           unawaited(_onWorkerConfigured(workerUrl));
         },
       );
-      if (!mounted) {
+      if (!mounted || flow != _flow) {
         await server.stop();
         return;
       }
@@ -86,7 +95,7 @@ class _TvPairingScreenState extends ConsumerState<TvPairingScreen> {
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || flow != _flow) return;
       setState(() {
         _loading = false;
         _error = 'Could not start TV setup server: $e';
@@ -100,14 +109,18 @@ class _TvPairingScreenState extends ConsumerState<TvPairingScreen> {
     await _startPairing();
   }
 
-  Future<void> _startPairing() async {
+  /// [renewal] marks a code that replaces an expired one by itself.
+  Future<void> _startPairing({bool renewal = false}) async {
+    final flow = ++_flow;
     _pollTimer?.cancel();
+    if (!renewal) _renewals = 0;
     await _setupServer?.stop();
     _setupServer = null;
-    if (!mounted) return;
+    if (!mounted || flow != _flow) return;
     setState(() {
       _needsServerSetup = false;
       _loading = true;
+      _expired = false;
       _error = null;
       _session = null;
     });
@@ -120,53 +133,110 @@ class _TvPairingScreenState extends ConsumerState<TvPairingScreen> {
 
     try {
       final session = await client.startPairing();
-      if (!mounted) return;
+      if (!mounted || flow != _flow) return;
       setState(() {
         _session = session;
         _loading = false;
       });
-      _pollTimer = Timer.periodic(
-        AppConfig.pairingPollInterval,
-        (_) => _pollStatus(),
-      );
+      _polls = 0;
+      _scheduleNextPoll();
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || flow != _flow) return;
       setState(() {
         _loading = false;
-        _error = 'Could not start pairing: $e';
+        _error = 'Could not start pairing: '
+            '${e is HomeflixApiException ? e.message : e}';
       });
     }
   }
 
+  void _scheduleNextPoll() {
+    _pollTimer?.cancel();
+    _pollTimer = Timer(
+      _polls < AppConfig.pairingFastPolls
+          ? AppConfig.pairingPollInterval
+          : AppConfig.pairingSlowPollInterval,
+      _pollStatus,
+    );
+  }
+
+  /// One poll at a time: the next is scheduled only after this one ends.
   Future<void> _pollStatus() async {
     final session = _session;
     final client = ref.read(tvApiClientProvider);
-    final creds = ref.read(tvCredentialsProvider).value;
-    if (session == null || client == null || creds == null) return;
+    if (session == null || client == null) return;
+    final flow = _flow;
+    _polls++;
 
     try {
+      final creds = await ref.read(tvCredentialsProvider.future);
       final poll = await client.pollPairing(session.pollId);
-      if (!mounted) return;
+      if (!mounted || flow != _flow) return;
       if (poll.isApproved) {
-        _pollTimer?.cancel();
         await ref.read(tvCredentialsProvider.notifier).setPaired(
               workerUrl: creds.workerUrl,
               deviceToken: poll.deviceToken!,
               deviceId: poll.deviceId,
             );
+        // Best effort: Workers without this route expire the entry instead.
+        unawaited(client.ackPairing(session.pollId).catchError((_) {}));
+        return;
       }
     } catch (e) {
-      if (!mounted) return;
-      if (e.toString().contains('pair_expired') || e.toString().contains('404')) {
-        _pollTimer?.cancel();
-        _startPairing();
+      if (!mounted || flow != _flow) return;
+      if (e is HomeflixApiException && e.code == 'pair_expired') {
+        if (_renewals < AppConfig.pairingAutoRenewals) {
+          _renewals++;
+          unawaited(_startPairing(renewal: true));
+        } else {
+          setState(() {
+            _session = null;
+            _expired = true;
+          });
+        }
+        return;
       }
+      // Anything else (Wi-Fi drop, storage hiccup): try again next time.
     }
+    _scheduleNextPoll();
   }
 
   String _formattedCode(String code) {
     if (code.length != 6) return code;
     return '${code.substring(0, 3)} ${code.substring(3)}';
+  }
+
+  /// The main button plus the way to and from server setup.
+  Widget _actions({
+    required String label,
+    bool brandAccent = false,
+    bool hasServer = true,
+  }) {
+    return Wrap(
+      spacing: 14,
+      runSpacing: 12,
+      children: [
+        TvActionButton(
+          label: label,
+          icon: LucideIcons.refreshCw,
+          brandAccent: brandAccent,
+          autofocus: true,
+          onSelect: _needsServerSetup ? _startServerSetup : _startPairing,
+        ),
+        if (!_needsServerSetup)
+          TvActionButton(
+            label: 'Change server',
+            icon: LucideIcons.server,
+            onSelect: _startServerSetup,
+          )
+        else if (hasServer)
+          TvActionButton(
+            label: 'Back to pairing',
+            icon: LucideIcons.arrowLeft,
+            onSelect: _startPairing,
+          ),
+      ],
+    );
   }
 
   @override
@@ -239,14 +309,10 @@ class _TvPairingScreenState extends ConsumerState<TvPairingScreen> {
                               style: const TextStyle(color: HomeflixColors.accent),
                             ),
                             const SizedBox(height: 16),
-                            TvActionButton(
+                            _actions(
                               label: 'Retry',
-                              icon: LucideIcons.refreshCw,
                               brandAccent: true,
-                              autofocus: true,
-                              onSelect: _needsServerSetup
-                                  ? _startServerSetup
-                                  : _startPairing,
+                              hasServer: creds?.hasWorkerUrl ?? false,
                             ),
                           ],
                         )
@@ -271,12 +337,21 @@ class _TvPairingScreenState extends ConsumerState<TvPairingScreen> {
                           ),
                         ),
                         const SizedBox(height: 20),
-                        TvActionButton(
+                        _actions(
                           label: 'New link',
-                          icon: LucideIcons.refreshCw,
-                          autofocus: true,
-                          onSelect: _startServerSetup,
+                          hasServer: creds?.hasWorkerUrl ?? false,
                         ),
+                      ]
+                      else if (_expired) ...[
+                        const Text(
+                          'This code expired. Get a new one when you have your phone ready.',
+                          style: TextStyle(
+                            fontSize: 18,
+                            color: HomeflixColors.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        _actions(label: 'New code'),
                       ]
                       else if (_session != null) ...[
                         Container(
@@ -300,12 +375,7 @@ class _TvPairingScreenState extends ConsumerState<TvPairingScreen> {
                           ),
                         ),
                         const SizedBox(height: 20),
-                        TvActionButton(
-                          label: 'New code',
-                          icon: LucideIcons.refreshCw,
-                          autofocus: true,
-                          onSelect: _startPairing,
-                        ),
+                        _actions(label: 'New code'),
                       ],
                     ],
                   ),

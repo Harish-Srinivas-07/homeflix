@@ -2,8 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
-/// Receives `text/plain` URLs shared from other Android apps (e.g. mobile browser)
-/// via `ACTION_SEND` on [MainActivity]. Only used in the mobile UI tree.
+typedef SharedFile = ({String? name, Uint8List bytes});
+
+/// Receives what other Android apps hand to HomeFlix: shared `text/plain` links
+/// and opened magnet links on [stream], opened `.torrent` files on [files].
+/// Only used in the mobile UI tree.
 class ShareIntentService {
   ShareIntentService();
 
@@ -12,9 +15,18 @@ class ShareIntentService {
 
   final StreamController<String> _controller =
       StreamController<String>.broadcast();
+  final StreamController<SharedFile> _files =
+      StreamController<SharedFile>.broadcast();
   bool _initialized = false;
 
   Stream<String> get stream => _controller.stream;
+  Stream<SharedFile> get files => _files.stream;
+
+  void _addFile(Object? raw) {
+    if (raw case {'name': final String? name, 'bytes': final Uint8List bytes}) {
+      _files.add((name: name, bytes: bytes));
+    }
+  }
 
   Future<void> init() async {
     if (_initialized) return;
@@ -26,6 +38,8 @@ class ShareIntentService {
         if (text.isNotEmpty) {
           _controller.add(text);
         }
+      } else if (call.method == 'onSharedFile') {
+        _addFile(call.arguments);
       }
     });
 
@@ -35,6 +49,9 @@ class ShareIntentService {
       if (initial != null && initial.trim().isNotEmpty) {
         _controller.add(initial.trim());
       }
+      _addFile(
+        await _channel.invokeMethod<Object?>('consumeInitialSharedFile'),
+      );
     } on MissingPluginException {
       // Non-Android / widget test environment
     } on PlatformException {
@@ -44,5 +61,6 @@ class ShareIntentService {
 
   void dispose() {
     _controller.close();
+    _files.close();
   }
 }

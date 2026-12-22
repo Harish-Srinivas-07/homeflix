@@ -16,6 +16,8 @@ import type {
   ItemKind,
   ItemRow,
   JobRow,
+  SubtitleRow,
+  TorrentRow,
 } from './types';
 import {
   cancelUploadJob,
@@ -55,6 +57,8 @@ function inferStreamContentType(key: string): string {
   if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
   if (lower.endsWith('.png')) return 'image/png';
   if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.srt')) return 'application/x-subrip';
+  if (lower.endsWith('.vtt')) return 'text/vtt';
   return 'application/octet-stream';
 }
 
@@ -77,6 +81,63 @@ function parseSingleByteRange(
   if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
   if (start < 0 || start >= totalSize || end < start) return null;
   return { start, end: Math.min(end, totalSize - 1) };
+}
+
+/** Episodes of one show share this key, so an intro marked once fits them all. */
+function introShowKey(item: ItemRow): string {
+  return item.tmdb_id !== null
+    ? `tmdb:${item.tmdb_id}`
+    : `title:${(item.series_title ?? item.title).trim().toLowerCase()}`;
+}
+
+/** The format of SQLite's datetime('now'). */
+function sqlTime(date: Date): string {
+  return date.toISOString().slice(0, 19).replace('T', ' ');
+}
+
+/** Applies only the fields that were sent, so a position save keeps the rest. */
+function mergeTorrent(
+  existing: TorrentRow | null,
+  body: Record<string, unknown>,
+): Omit<TorrentRow, 'hash'> {
+  const text = (key: 'name' | 'magnet' | 'file_name', max: number): string | null => {
+    const value = body[key];
+    if (value === undefined) return existing?.[key] ?? null;
+    return typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null;
+  };
+  const count = (
+    key: 'size_bytes' | 'file_index' | 'position_s' | 'duration_s',
+  ): number | null => {
+    const value = body[key];
+    if (value === undefined) return existing?.[key] ?? null;
+    return typeof value === 'number' && value >= 0 ? Math.floor(value) : null;
+  };
+  const name = text('name', 300);
+  const magnet = text('magnet', 16_384);
+  if (!name || !magnet?.startsWith('magnet:?')) {
+    throw new HttpError(400, 'A torrent needs a name and a magnet link', 'invalid_torrent');
+  }
+  const added = typeof body.added_at === 'string' ? Date.parse(body.added_at) : NaN;
+  return {
+    name,
+    magnet,
+    added_at: sqlTime(
+      Number.isFinite(added)
+        ? new Date(Math.min(added, Date.now()))
+        : existing
+          ? new Date(`${existing.added_at.replace(' ', 'T')}Z`)
+          : new Date(),
+    ),
+    size_bytes: count('size_bytes'),
+    file_index: count('file_index'),
+    file_name: text('file_name', 500),
+    position_s: count('position_s') ?? 0,
+    duration_s: count('duration_s'),
+    watched_at:
+      body.watched === true
+        ? sqlTime(new Date())
+        : (existing?.watched_at ?? null),
+  };
 }
 
 async function handleSignedStream(
@@ -190,6 +251,71 @@ function validateItemKind(raw: unknown): ItemKind {
   throw new HttpError(400, "kind must be 'movie' or 'episode'", 'invalid_kind');
 }
 
+const MAX_SUBTITLE_BYTES = 2 * 1024 * 1024;
+
+async function listSubtitles(env: Env, itemId: string): Promise<SubtitleRow[]> {
+  const { results } = await env.DB.prepare(
+    'SELECT * FROM subtitles WHERE item_id = ? ORDER BY created_at ASC, id ASC',
+  )
+    .bind(itemId)
+    .all<SubtitleRow>();
+  return results ?? [];
+}
+
+function serializeSubtitle(row: SubtitleRow): Record<string, unknown> {
+  return {
+    id: row.id,
+    item_id: row.item_id,
+    label: row.label,
+    language: row.language,
+    created_at: row.created_at,
+  };
+}
+
+async function handleSubtitleUpload(
+  request: Request,
+  env: Env,
+  url: URL,
+  itemId: string,
+): Promise<Response> {
+  const item = await env.DB.prepare('SELECT id FROM items WHERE id = ? LIMIT 1')
+    .bind(itemId)
+    .first<{ id: string }>();
+  if (!item) {
+    throw new HttpError(404, 'Item not found', 'not_found');
+  }
+  const tooLarge = () =>
+    new HttpError(413, 'Subtitle files can be at most 2 MB', 'subtitle_too_large');
+  if (Number(request.headers.get('Content-Length') ?? 0) > MAX_SUBTITLE_BYTES) {
+    throw tooLarge();
+  }
+  const body = await request.arrayBuffer();
+  if (body.byteLength > MAX_SUBTITLE_BYTES) throw tooLarge();
+
+  const text = new TextDecoder().decode(body);
+  if (!/\d{2}:\d{2}[,.]\d{1,3}\s*-->/.test(text)) {
+    throw new HttpError(400, 'Not a valid .srt or .vtt subtitle file', 'invalid_subtitle');
+  }
+  const isVtt = text.trimStart().startsWith('WEBVTT');
+  const label = (url.searchParams.get('label') ?? '').trim().slice(0, 80) || 'Subtitle';
+  const language = (url.searchParams.get('language') ?? '').trim().slice(0, 12) || null;
+  const id = crypto.randomUUID();
+  const r2Key = `subtitles/${id}.${isVtt ? 'vtt' : 'srt'}`;
+
+  await env.MEDIA_BUCKET.put(r2Key, body, {
+    httpMetadata: { contentType: inferStreamContentType(r2Key) },
+  });
+  await env.DB.prepare(
+    'INSERT INTO subtitles (id, item_id, label, language, r2_key) VALUES (?, ?, ?, ?, ?)',
+  )
+    .bind(id, itemId, label, language, r2Key)
+    .run();
+  const row = await env.DB.prepare('SELECT * FROM subtitles WHERE id = ? LIMIT 1')
+    .bind(id)
+    .first<SubtitleRow>();
+  return jsonResponse({ subtitle: serializeSubtitle(row!) }, 201);
+}
+
 async function handleRoute(
   request: Request,
   env: Env,
@@ -271,14 +397,24 @@ async function handleRoute(
       return jsonResponse({ status: 'pending' });
     }
 
-    // Consume and delete token from KV immediately after single delivery.
-    await env.PAIR_KV.delete(`pair:poll:${pollId}`);
-
+    // Keep the token until the TV confirms it (POST /pair/ack) or the entry
+    // expires: this reply may never arrive on a flaky connection.
     return jsonResponse({
       status: 'approved',
       device_id: record.deviceId,
       device_token: record.deviceToken,
     });
+  }
+
+  // The TV has stored its token; drop the plaintext copy from KV.
+  if (method === 'POST' && path === '/pair/ack') {
+    const body = await parseJsonBody<{ poll_id?: string }>(request);
+    const pollId = body.poll_id?.trim();
+    if (!pollId) {
+      throw new HttpError(400, 'Missing poll_id', 'missing_poll_id');
+    }
+    await env.PAIR_KV.delete(`pair:poll:${pollId}`);
+    return jsonResponse({ ok: true });
   }
 
   // ---------------------------------------------------------------------------
@@ -401,6 +537,68 @@ async function handleRoute(
         (results ?? []).map((row) => serializeItem(env, row, playbackTtl, url.origin)),
       );
       return jsonResponse({ items });
+    }
+
+    // Subtitle files attached to an item
+    const itemSubtitlesMatch = /^\/admin\/items\/([^/]+)\/subtitles$/.exec(path);
+    if (itemSubtitlesMatch) {
+      const itemId = decodeURIComponent(itemSubtitlesMatch[1]);
+      if (method === 'GET') {
+        const rows = await listSubtitles(env, itemId);
+        return jsonResponse({ subtitles: rows.map(serializeSubtitle) });
+      }
+      if (method === 'POST') {
+        return handleSubtitleUpload(request, env, url, itemId);
+      }
+    }
+    const subtitleMatch = /^\/admin\/subtitles\/([^/]+)$/.exec(path);
+    if (subtitleMatch && method === 'DELETE') {
+      const subtitleId = decodeURIComponent(subtitleMatch[1]);
+      const row = await env.DB.prepare('SELECT * FROM subtitles WHERE id = ? LIMIT 1')
+        .bind(subtitleId)
+        .first<SubtitleRow>();
+      if (!row) {
+        throw new HttpError(404, 'Subtitle not found', 'not_found');
+      }
+      await env.MEDIA_BUCKET.delete(row.r2_key);
+      await env.DB.prepare('DELETE FROM subtitles WHERE id = ?').bind(subtitleId).run();
+      return jsonResponse({ deleted: true, id: subtitleId });
+    }
+
+    // Mark (or clear, with nulls) the intro of an episode's whole season
+    const introMatch = /^\/admin\/items\/([^/]+)\/intro$/.exec(path);
+    if (introMatch && method === 'PUT') {
+      const item = await env.DB.prepare('SELECT * FROM items WHERE id = ? LIMIT 1')
+        .bind(decodeURIComponent(introMatch[1]))
+        .first<ItemRow>();
+      if (!item) throw new HttpError(404, 'Item not found', 'not_found');
+      if (item.kind !== 'episode') {
+        throw new HttpError(400, 'Only episodes have a shared intro', 'not_episode');
+      }
+      const body = await parseJsonBody<{ start_s?: unknown; end_s?: unknown }>(request);
+      const { start_s: start, end_s: end } = body;
+      if (start == null && end == null) {
+        await env.DB.prepare('DELETE FROM intros WHERE show_key = ? AND season = ?')
+          .bind(introShowKey(item), item.season ?? 0)
+          .run();
+        return jsonResponse({ intro: null });
+      }
+      if (
+        !Number.isInteger(start) ||
+        !Number.isInteger(end) ||
+        (start as number) < 0 ||
+        (end as number) <= (start as number)
+      ) {
+        throw new HttpError(400, 'The intro must end after it starts', 'invalid_intro');
+      }
+      await env.DB.prepare(
+        `INSERT INTO intros (show_key, season, start_s, end_s) VALUES (?, ?, ?, ?)
+         ON CONFLICT(show_key, season)
+         DO UPDATE SET start_s = excluded.start_s, end_s = excluded.end_s`,
+      )
+        .bind(introShowKey(item), item.season ?? 0, start, end)
+        .run();
+      return jsonResponse({ intro: { start_s: start, end_s: end } });
     }
 
     // Edit or delete item
@@ -537,7 +735,11 @@ async function handleRoute(
             env.MEDIA_BUCKET.delete(existing.backdrop_url.slice(R2_URI_PREFIX.length)),
           );
         }
+        for (const row of await listSubtitles(env, itemId)) {
+          deletePromises.push(env.MEDIA_BUCKET.delete(row.r2_key));
+        }
         await Promise.all(deletePromises);
+        await env.DB.prepare('DELETE FROM subtitles WHERE item_id = ?').bind(itemId).run();
         await env.DB.prepare('DELETE FROM items WHERE id = ?').bind(itemId).run();
         return jsonResponse({ deleted: true, id: itemId });
       }
@@ -876,6 +1078,50 @@ async function handleRoute(
     return jsonResponse({ items });
   }
 
+  if (method === 'GET' && path === '/torrents') {
+    const { results } = await env.DB.prepare(
+      `SELECT * FROM torrents ORDER BY MAX(COALESCE(watched_at, ''), added_at) DESC LIMIT 100`,
+    ).all<TorrentRow>();
+    return jsonResponse({ torrents: results ?? [] });
+  }
+
+  const torrentMatch = /^\/torrents\/([0-9a-f]{40}|[0-9a-f]{64})$/.exec(path);
+  if (torrentMatch && method === 'PUT') {
+    const hash = torrentMatch[1];
+    const existing = await env.DB.prepare('SELECT * FROM torrents WHERE hash = ? LIMIT 1')
+      .bind(hash)
+      .first<TorrentRow>();
+    const row = mergeTorrent(existing, await parseJsonBody<Record<string, unknown>>(request));
+    await env.DB.prepare(
+      `INSERT INTO torrents
+         (hash, name, magnet, size_bytes, file_index, file_name, position_s, duration_s, added_at, watched_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(hash) DO UPDATE SET
+         name = excluded.name, magnet = excluded.magnet, size_bytes = excluded.size_bytes,
+         file_index = excluded.file_index, file_name = excluded.file_name,
+         position_s = excluded.position_s, duration_s = excluded.duration_s,
+         added_at = excluded.added_at, watched_at = excluded.watched_at`,
+    )
+      .bind(
+        hash,
+        row.name,
+        row.magnet,
+        row.size_bytes,
+        row.file_index,
+        row.file_name,
+        row.position_s,
+        row.duration_s,
+        row.added_at,
+        row.watched_at,
+      )
+      .run();
+    return jsonResponse({ saved: true, hash });
+  }
+  if (torrentMatch && method === 'DELETE') {
+    await env.DB.prepare('DELETE FROM torrents WHERE hash = ?').bind(torrentMatch[1]).run();
+    return jsonResponse({ deleted: true, hash: torrentMatch[1] });
+  }
+
   const playMatch = /^\/items\/([^/]+)\/play$/.exec(path);
   if (playMatch && method === 'GET') {
     const itemId = decodeURIComponent(playMatch[1]);
@@ -889,7 +1135,7 @@ async function handleRoute(
     }
 
     const preferWorkerStream = url.searchParams.get('mode') === 'stream';
-    const [{ url: signedUrl, expiresAt }, progressRow] = await Promise.all([
+    const [{ url: signedUrl, expiresAt }, progressRow, subtitles, intro] = await Promise.all([
       preferWorkerStream
         ? createSignedWorkerStreamUrl(env, item.r2_key, playbackTtl, url.origin)
         : createPresignedR2GetUrl(env, item.r2_key, playbackTtl, url.origin),
@@ -898,6 +1144,23 @@ async function handleRoute(
       )
         .bind(device.id, itemId)
         .first<{ position_s: number }>(),
+      listSubtitles(env, itemId).then((rows) =>
+        Promise.all(
+          rows.map(async (row) => ({
+            ...serializeSubtitle(row),
+            url: (
+              await createSignedWorkerStreamUrl(env, row.r2_key, playbackTtl, url.origin)
+            ).url,
+          })),
+        ),
+      ),
+      item.kind === 'episode'
+        ? env.DB.prepare(
+            'SELECT start_s, end_s FROM intros WHERE show_key = ? AND season = ? LIMIT 1',
+          )
+            .bind(introShowKey(item), item.season ?? 0)
+            .first<{ start_s: number; end_s: number }>()
+        : null,
     ]);
 
     return jsonResponse({
@@ -906,6 +1169,8 @@ async function handleRoute(
       expires_at: expiresAt,
       ttl_s: playbackTtl,
       position_s: progressRow?.position_s ?? 0,
+      subtitles,
+      intro,
     });
   }
 

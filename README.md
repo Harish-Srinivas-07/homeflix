@@ -35,6 +35,7 @@ Or click **Deploy to Cloudflare** above, then grab the latest APKs from [**GitHu
 2. **TV Reverse QR:** Open HomeFlix on Android TV on the same Wi-Fi, scan the **Connect your server** QR with your phone camera (or Admin → TVs → **Scan QR**) to send your Worker URL. `ADMIN_TOKEN` is never sent to the TV.
 3. **Approve TV:** Approve the 6-digit pairing code in **Admin → TVs**.
 4. **Smooth Playback:** Both Phone and TV stream via a local `127.0.0.1` parallel-range proxy (`8 × 4 MiB` chunks) backed by the Worker's signed `/stream` HTTP Range route (`6h` TTL) with automatic `403` refresh-and-resume.
+5. **Torrents:** Open **Torrents** at the top of the app. On the phone, paste a magnet link or open a `.torrent` file; on the TV, scan the QR code to send one from your phone (same Wi-Fi). Paired devices share the list and your place in each video. Torrents stream straight to the device, not through Cloudflare: other people sharing the torrent can see your IP address, and the device uploads while you watch.
 
 ## Architecture
 
@@ -52,7 +53,7 @@ flowchart LR
 ## Costs (Cloudflare Free Tier)
 
 - **R2 egress / bandwidth:** **$0** (free unlimited egress).
-- **R2 storage:** **10 GB/month free**, then Cloudflare standard per-GB storage pricing (~$0.015/GB-month).
+- **R2 storage:** **10 GB/month free**, then Cloudflare standard per-GB storage pricing ($0.015/GB-month, $0.0185 from March 15, 2027).
 - **R2 operations:** 1M Class A (write) and 10M Class B (read) ops/month free (`/stream` uses 2 Class B ops per range request).
 - **Workers Free plan:** **100,000 requests/day**, **10 ms CPU/request**, **128 MB isolate RAM**, **50 subrequests/invocation**.
 

@@ -17,6 +17,8 @@ class TvShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final credsAsync = ref.watch(tvCredentialsProvider);
+    // Warm the saved stream source before any player opens.
+    ref.listen(preferWorkerStreamProvider, (_, _) {});
 
     return MaterialApp(
       title: AppConfig.appName,

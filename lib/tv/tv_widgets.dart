@@ -66,6 +66,7 @@ class TvActionButton extends StatelessWidget {
     this.entry = false,
     this.focusNode,
     this.onDirection,
+    this.onFocusChange,
   });
 
   final String label;
@@ -77,6 +78,7 @@ class TvActionButton extends StatelessWidget {
   final bool entry;
   final FocusNode? focusNode;
   final DpadDirectionCallback? onDirection;
+  final ValueChanged<bool>? onFocusChange;
 
   @override
   Widget build(BuildContext context) {
@@ -99,6 +101,7 @@ class TvActionButton extends StatelessWidget {
       entry: entry,
       onSelect: onSelect,
       onDirection: onDirection,
+      onFocusChange: onFocusChange,
       effects: tvFocusEffects(
         radius: 4,
         scale: 1.06,
@@ -144,6 +147,9 @@ class TvPosterCard extends StatelessWidget {
     this.entry = false,
     this.width = 156,
     this.showNewBadge = false,
+    this.subtitle,
+    this.onFocusChange,
+    this.onDirection,
   });
 
   final MediaItem item;
@@ -152,6 +158,9 @@ class TvPosterCard extends StatelessWidget {
   final bool entry;
   final double width;
   final bool showNewBadge;
+  final String? subtitle;
+  final ValueChanged<bool>? onFocusChange;
+  final DpadDirectionCallback? onDirection;
 
   @override
   Widget build(BuildContext context) {
@@ -159,6 +168,10 @@ class TvPosterCard extends StatelessWidget {
         (item.positionS > 0 && item.durationS != null && item.durationS! > 0)
             ? (item.positionS / item.durationS!).clamp(0.0, 1.0)
             : null;
+    final hasPoster = item.posterUrl != null && item.posterUrl!.isNotEmpty;
+    final detail = subtitle ??
+        item.episodeLabel ??
+        (item.year != null ? '${item.year}' : null);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
@@ -166,6 +179,8 @@ class TvPosterCard extends StatelessWidget {
         autofocus: autofocus,
         entry: entry,
         onSelect: onSelect,
+        onFocusChange: onFocusChange,
+        onDirection: onDirection,
         semanticLabel: item.displayTitle,
         child: const SizedBox.shrink(),
         builder: (context, state, _) {
@@ -217,12 +232,14 @@ class TvPosterCard extends StatelessWidget {
                           imageUrl: item.posterUrl!,
                           fit: BoxFit.cover,
                           memCacheWidth: 320,
-                          errorWidget: (_, _, _) =>
-                              _PosterFallback(item: item),
-                          placeholder: (_, _) => _PosterFallback(item: item),
+                          // The focus overlay already prints the title.
+                          errorWidget: (_, _, _) => _PosterFallback(
+                            title: focused ? null : item.displayTitle,
+                          ),
+                          placeholder: (_, _) => const _PosterFallback(),
                         )
                       else
-                        _PosterFallback(item: item),
+                        const _PosterFallback(),
                       if (showNewBadge)
                         Positioned(
                           top: 8,
@@ -239,7 +256,7 @@ class TvPosterCard extends StatelessWidget {
                             child: const Text(
                               'NEW',
                               style: TextStyle(
-                                fontSize: 10,
+                                fontSize: 12,
                                 fontWeight: FontWeight.w800,
                                 letterSpacing: 0.6,
                                 color: HomeflixColors.textPrimary,
@@ -250,8 +267,8 @@ class TvPosterCard extends StatelessWidget {
                       // Reveal metadata overlay smoothly on focus (or when poster missing)
                       AnimatedOpacity(
                         opacity: focused ||
-                                item.posterUrl == null ||
-                                item.posterUrl!.isEmpty
+                                !hasPoster ||
+                                (subtitle != null && progressRatio != null)
                             ? 1.0
                             : 0.0,
                         duration: const Duration(milliseconds: 150),
@@ -264,9 +281,13 @@ class TvPosterCard extends StatelessWidget {
                               gradient: LinearGradient(
                                 begin: Alignment.topCenter,
                                 end: Alignment.bottomCenter,
+                                // Solid behind the text: posters often
+                                // print their own title there.
+                                stops: [0, 0.35, 1],
                                 colors: [
                                   Colors.transparent,
-                                  Color(0xEE141414),
+                                  HomeflixColors.background,
+                                  HomeflixColors.background,
                                 ],
                               ),
                             ),
@@ -284,16 +305,15 @@ class TvPosterCard extends StatelessWidget {
                                     color: HomeflixColors.textPrimary,
                                   ),
                                 ),
-                                if (item.episodeLabel != null ||
-                                    item.year != null)
+                                if (detail != null)
                                   Padding(
                                     padding: const EdgeInsets.only(top: 2),
                                     child: Text(
-                                      item.episodeLabel ?? '${item.year}',
+                                      detail,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
-                                        fontSize: 11,
+                                        fontSize: 12,
                                         fontWeight: FontWeight.w500,
                                         color: HomeflixColors.textSecondary,
                                       ),
@@ -331,9 +351,9 @@ class TvPosterCard extends StatelessWidget {
 }
 
 class _PosterFallback extends StatelessWidget {
-  const _PosterFallback({required this.item});
+  const _PosterFallback({this.title});
 
-  final MediaItem item;
+  final String? title;
 
   @override
   Widget build(BuildContext context) {
@@ -349,18 +369,20 @@ class _PosterFallback extends StatelessWidget {
             size: 32,
             color: HomeflixColors.textMuted,
           ),
-          const SizedBox(height: 8),
-          Text(
-            item.displayTitle,
-            textAlign: TextAlign.center,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: HomeflixColors.textSecondary,
+          if (title != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              title!,
+              textAlign: TextAlign.center,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: HomeflixColors.textSecondary,
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );

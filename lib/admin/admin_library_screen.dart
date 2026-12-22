@@ -8,6 +8,7 @@ import '../core/api_client.dart';
 import '../core/models.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
+import 'subtitles_sheet.dart';
 
 class AdminLibraryScreen extends ConsumerStatefulWidget {
   const AdminLibraryScreen({super.key});
@@ -110,6 +111,17 @@ class _AdminLibraryScreenState extends ConsumerState<AdminLibraryScreen> {
     }
   }
 
+  Future<void> _openSubtitles(MediaItem item) => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        backgroundColor: HomeflixColors.surface,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        builder: (_) => SubtitlesSheet(item: item),
+      );
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -207,10 +219,15 @@ class _AdminLibraryScreenState extends ConsumerState<AdminLibraryScreen> {
                     trailing: PopupMenuButton<String>(
                       onSelected: (action) {
                         if (action == 'edit') _editItem(item);
+                        if (action == 'subtitles') _openSubtitles(item);
                         if (action == 'delete') _deleteItem(item);
                       },
                       itemBuilder: (_) => const [
                         PopupMenuItem(value: 'edit', child: Text('Edit')),
+                        PopupMenuItem(
+                          value: 'subtitles',
+                          child: Text('Subtitles'),
+                        ),
                         PopupMenuItem(value: 'delete', child: Text('Delete')),
                       ],
                     ),

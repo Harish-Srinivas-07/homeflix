@@ -12,3 +12,6 @@
 
 # Suppress harmless missing-class warnings for optional Play Core / split-install refs
 -dontwarn com.google.android.play.core.**
+
+# libtorrent4j is called from native code by name
+-keep class org.libtorrent4j.swig.** { *; }

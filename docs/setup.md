@@ -105,7 +105,7 @@ Without signing secrets, forks still build debug-signed APKs and upload them as 
 ## 7. Costs (Cloudflare Free Tier)
 
 - **R2 egress:** Free ($0).
-- **R2 storage:** 10 GB/month free, then standard per-GB billing (~$0.015/GB-month).
+- **R2 storage:** 10 GB/month free, then standard per-GB billing ($0.015/GB-month, $0.0185 from March 15, 2027).
 - **R2 operations:** 1M Class A / 10M Class B free per month (`/stream` uses 2 Class B ops per range request).
 - **Workers Free plan:** 100,000 requests/day, 10 ms CPU/request, 128 MB isolate RAM, 50 subrequests/invocation.
 

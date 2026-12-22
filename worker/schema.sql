@@ -70,3 +70,36 @@ CREATE TABLE IF NOT EXISTS progress (
 
 CREATE INDEX IF NOT EXISTS idx_progress_device_updated
   ON progress (device_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS subtitles (
+  id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  label TEXT NOT NULL,
+  language TEXT,
+  r2_key TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_subtitles_item_id
+  ON subtitles (item_id);
+
+CREATE TABLE IF NOT EXISTS intros (
+  show_key TEXT NOT NULL,
+  season INTEGER NOT NULL,
+  start_s INTEGER NOT NULL,
+  end_s INTEGER NOT NULL,
+  PRIMARY KEY (show_key, season)
+);
+
+CREATE TABLE IF NOT EXISTS torrents (
+  hash TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  magnet TEXT NOT NULL,
+  size_bytes INTEGER,
+  file_index INTEGER,
+  file_name TEXT,
+  position_s INTEGER NOT NULL DEFAULT 0,
+  duration_s INTEGER,
+  added_at TEXT NOT NULL DEFAULT (datetime('now')),
+  watched_at TEXT
+);

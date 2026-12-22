@@ -14,6 +14,8 @@ import '../core/providers.dart';
 import '../core/share_intent.dart';
 import '../core/theme.dart';
 import '../core/updater.dart';
+import '../torrent/mobile_torrents_screen.dart';
+import '../torrent/torrent_link.dart';
 import 'mobile_watch_screen.dart';
 
 /// Separate Mobile UI tree: provides Netflix-style Watch playback + Admin
@@ -33,6 +35,9 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   final ValueNotifier<String?> _sharedLink = ValueNotifier<String?>(null);
   final ValueNotifier<int> _uploadsRefreshTick = ValueNotifier<int>(0);
   StreamSubscription<String>? _shareSub;
+  StreamSubscription<SharedFile>? _fileSub;
+  final ValueNotifier<Object?> _sharedTorrent = ValueNotifier<Object?>(null);
+  bool _torrentsOpen = false;
 
   int _index = 0;
   bool _initializedTab = false;
@@ -42,29 +47,52 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     super.initState();
     _shareSub = _shareService.stream.listen((url) {
       if (!mounted) return;
+      if (findMagnet(url) != null) {
+        _openTorrent(url);
+        return;
+      }
       _sharedLink.value = url;
       setState(() => _index = 2);
     });
+    _fileSub = _shareService.files.listen(_openTorrent);
     _shareService.init();
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => Updater.check(context, isTv: false),
     );
   }
 
+  /// Hands shared torrent input to the Torrents screen, opening it if needed.
+  Future<void> _openTorrent(Object input) async {
+    if (!mounted) return;
+    _sharedTorrent.value = input;
+    if (_torrentsOpen) return;
+    _torrentsOpen = true;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => MobileTorrentsScreen(shared: _sharedTorrent),
+      ),
+    );
+    _torrentsOpen = false;
+  }
+
   @override
   void dispose() {
     _shareSub?.cancel();
+    _fileSub?.cancel();
     if (widget.shareIntentService == null) {
       _shareService.dispose();
     }
     _sharedLink.dispose();
     _uploadsRefreshTick.dispose();
+    _sharedTorrent.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final adminCredsAsync = ref.watch(adminCredentialsProvider);
+    // Warm the saved stream source before any player opens.
+    ref.listen(preferWorkerStreamProvider, (_, _) {});
 
     return adminCredsAsync.when(
       loading: () => const HomeflixSplashView(),

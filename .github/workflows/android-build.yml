@@ -194,7 +194,7 @@ jobs:
             printf '%s\n' "$CERTS"
 
             ACTUAL="$(printf '%s\n' "$CERTS" |
-              sed -nE 's/^(V[0-9]+ Signer|Signer #[0-9]+): certificate SHA-256 digest: //p' |
+              sed -nE 's/^(V[0-9]+ Signer|Signer #[0-9]+):? certificate SHA-256 digest: //p' |
               head -1 |
               tr '[:upper:]' '[:lower:]')"
 

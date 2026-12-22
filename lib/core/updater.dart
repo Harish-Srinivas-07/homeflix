@@ -296,7 +296,7 @@ class Updater {
         context: context,
         builder: (ctx) => AlertDialog(
           backgroundColor: HomeflixColors.surface,
-          title: const Text('Check for updates'),
+          title: const Text('HomeFlix update'),
           content: Text(message),
           actions: [
             TvDialogSingleButton(
@@ -364,6 +364,7 @@ class Updater {
 
       final info = await PackageInfo.fromPlatform();
       if (!isNewer(tag, info.version)) {
+        await _deleteDownloads();
         if (manual && context.mounted) {
           _showStatus(
             context,
@@ -440,7 +441,7 @@ class Updater {
       );
       if (shouldUpdate != true || !context.mounted) return;
 
-      await _install(context, tag, apk, isTv: isTv);
+      await install(context, tag, apk, isTv: isTv);
     } catch (e) {
       if (manual && context.mounted) {
         _showStatus(
@@ -469,14 +470,72 @@ class Updater {
     return (ratio: null, detail: '$recMb MB downloaded');
   }
 
-  static Future<void> _install(
+  /// Removes downloaded APKs, except the file named [keep].
+  static Future<void> _deleteDownloads({String? keep}) async {
+    try {
+      final path = await _channel.invokeMethod<String>('getUpdateDir');
+      if (path == null || path.isEmpty) return;
+      await for (final entry in Directory(path).list()) {
+        if (entry is File && entry.uri.pathSegments.last != keep) {
+          await entry.delete();
+        }
+      }
+    } catch (_) {
+      // Only frees storage; never block an update on it.
+    }
+  }
+
+  /// Tells the user what to do on the Settings page that opens next.
+  static Future<bool> _explainPermission(
+    BuildContext context, {
+    required bool isTv,
+  }) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Allow HomeFlix to install updates'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: const Text(
+            'On the next screen, turn on HomeFlix, then press Back. '
+            'The update continues by itself. You only do this once.',
+          ),
+        ),
+        actions: isTv
+            ? [
+                TvDialogButtonPair(
+                  secondaryLabel: 'Later',
+                  primaryLabel: 'Open settings',
+                  primaryBrandAccent: true,
+                  onSecondary: () => Navigator.of(ctx).pop(false),
+                  onPrimary: () => Navigator.of(ctx).pop(true),
+                ),
+              ]
+            : [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                  child: const Text('Later'),
+                ),
+                ElevatedButton(
+                  onPressed: () => Navigator.of(ctx).pop(true),
+                  child: const Text('Open settings'),
+                ),
+              ],
+      ),
+    );
+    return ok ?? false;
+  }
+
+  /// Downloads [apk] (or reuses a finished download) and opens the installer.
+  @visibleForTesting
+  static Future<void> install(
     BuildContext context,
     String tag,
     Map<String, dynamic> apk, {
     required bool isTv,
   }) async {
     final nav = Navigator.of(context, rootNavigator: true);
-    final messenger = ScaffoldMessenger.maybeOf(context);
     final progress = ValueNotifier<double?>(null);
     final status = ValueNotifier<String>('Starting download for $tag...');
     final detail = ValueNotifier<String>('');
@@ -567,7 +626,6 @@ class Updater {
 
     final client = http.Client();
     IOSink? sink;
-    File? apkFile;
     String? errorMsg;
 
     try {
@@ -575,63 +633,91 @@ class Updater {
       if (updateDir == null || updateDir.isEmpty) {
         throw StateError('Update storage directory unavailable.');
       }
-      apkFile = File('$updateDir/homeflix-update.apk');
-      if (await apkFile.exists()) {
-        await apkFile.delete();
+      final name =
+          'homeflix-${tag.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_')}.apk';
+      final apkFile = File('$updateDir/$name');
+      await _deleteDownloads(keep: name);
+
+      Future<void> download() async {
+        // A half-finished file never gets the final name.
+        final part = File('${apkFile.path}.part');
+        final request = http.Request(
+          'GET',
+          Uri.parse(apk['browser_download_url'] as String),
+        );
+        final response = await client.send(request);
+        if (response.statusCode != 200) {
+          throw HttpException('Download failed (HTTP ${response.statusCode}).');
+        }
+
+        final headerLen = response.contentLength ?? 0;
+        final total = headerLen > 0 ? headerLen : apiSize;
+        var received = 0;
+        var lastEmit = DateTime.fromMillisecondsSinceEpoch(0);
+
+        sink = part.openWrite();
+        status.value = 'Downloading $tag...';
+        final initial = formatDownloadProgress(0, total);
+        progress.value = initial.ratio;
+        detail.value = initial.detail;
+
+        await for (final chunk in response.stream) {
+          if (cancelled) break;
+          sink!.add(chunk);
+          received += chunk.length;
+          final now = DateTime.now();
+          if (now.difference(lastEmit).inMilliseconds >= 80 ||
+              (total > 0 && received >= total)) {
+            lastEmit = now;
+            final fmt = formatDownloadProgress(received, total);
+            progress.value = fmt.ratio;
+            detail.value = fmt.detail;
+          }
+        }
+
+        await sink!.flush();
+        await sink!.close();
+        sink = null;
+
+        if (cancelled) {
+          await part.delete();
+          return;
+        }
+        await part.rename(apkFile.path);
+        detail.value =
+            formatDownloadProgress(received, total > 0 ? total : received)
+                .detail;
       }
 
-      final request = http.Request(
-        'GET',
-        Uri.parse(apk['browser_download_url'] as String),
-      );
-      final response = await client.send(request);
-      if (response.statusCode != 200) {
-        throw HttpException('Download failed (HTTP ${response.statusCode}).');
+      var reused = apiSize > 0 &&
+          await apkFile.exists() &&
+          await apkFile.length() == apiSize;
+      if (!reused) await download();
+      if (cancelled) return;
+
+      if (await _channel.invokeMethod<bool>('needsInstallPermission') ??
+          false) {
+        if (!context.mounted) return;
+        if (!await _explainPermission(context, isTv: isTv)) return;
       }
 
-      final headerLen = response.contentLength ?? 0;
-      final total = headerLen > 0 ? headerLen : apiSize;
-      var received = 0;
-      var lastEmit = DateTime.fromMillisecondsSinceEpoch(0);
-
-      sink = apkFile.openWrite();
-      status.value = 'Downloading $tag...';
-      final initial = formatDownloadProgress(0, total);
-      progress.value = initial.ratio;
-      detail.value = initial.detail;
-
-      await for (final chunk in response.stream) {
-        if (cancelled) break;
-        sink.add(chunk);
-        received += chunk.length;
-        final now = DateTime.now();
-        if (now.difference(lastEmit).inMilliseconds >= 80 ||
-            (total > 0 && received >= total)) {
-          lastEmit = now;
-          final fmt = formatDownloadProgress(received, total);
-          progress.value = fmt.ratio;
-          detail.value = fmt.detail;
+      while (true) {
+        progress.value = null;
+        status.value = 'Verifying & opening installer...';
+        try {
+          await _channel.invokeMethod<bool>('installApk', {
+            'path': apkFile.path,
+            'sha256': digest,
+          });
+          break;
+        } on PlatformException catch (e) {
+          // The saved file was damaged (and is now deleted): fetch it again.
+          if (e.code != 'CHECKSUM_ERROR' || !reused) rethrow;
+          reused = false;
+          await download();
+          if (cancelled) return;
         }
       }
-
-      await sink.flush();
-      await sink.close();
-      sink = null;
-
-      if (cancelled) {
-        if (await apkFile.exists()) await apkFile.delete();
-        return;
-      }
-
-      final doneFmt = formatDownloadProgress(received, total > 0 ? total : received);
-      progress.value = 1.0;
-      status.value = 'Verifying & opening installer...';
-      detail.value = doneFmt.detail;
-
-      await _channel.invokeMethod<bool>('installApk', {
-        'path': apkFile.path,
-        'sha256': digest,
-      });
       close();
     } on PlatformException catch (e) {
       errorMsg = e.message ?? 'Update failed (${e.code}).';
@@ -646,8 +732,8 @@ class Updater {
       detail.dispose();
     }
 
-    if (errorMsg != null) {
-      messenger?.showSnackBar(SnackBar(content: Text(errorMsg)));
+    if (errorMsg != null && context.mounted) {
+      _showStatus(context, errorMsg, isTv: isTv);
     }
   }
 }

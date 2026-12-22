@@ -95,7 +95,7 @@ class _FakePlaybackEngine implements PlaybackEngine {
   @override
   bool get isPlaying => _isPlaying;
   @override
-  bool get prefersWorkerStream => false;
+  bool prefersWorkerStream = false;
 
   void emit({
     Duration? position,

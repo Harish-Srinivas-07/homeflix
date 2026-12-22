@@ -70,7 +70,7 @@ One Worker exposes the API. R2 holds the video files in a private bucket, D1 hol
 | --- | --- |
 | Worker | API, upload jobs, TMDB proxy, playback URL signing |
 | R2 bucket (private) | Video files, uploaded posters |
-| D1 (SQL) | `items`, `jobs`, `progress`, `devices` |
+| D1 (SQL) | `items`, `jobs`, `progress`, `devices`, `subtitles`, `intros`, `torrents` |
 | KV | Pairing codes, 10-minute expiry |
 
 ### Upload from link
@@ -92,10 +92,12 @@ If the source does not support ranges, the fallback is one streamed put with a k
 | `GET /admin/tmdb/search?q=` | Admin | Search titles on TMDB |
 | `POST /admin/items`, `PATCH /admin/items/:id`, `DELETE /admin/items/:id` | Admin | Create, edit, delete (delete also removes the R2 object) |
 | `POST /admin/pair/claim` | Admin | Approve a TV’s code |
-| `POST /pair/start`, `GET /pair/poll` | TV | Get a code, then wait for approval |
+| `POST /pair/start`, `GET /pair/poll`, `POST /pair/ack` | TV | Get a code, wait for approval, then confirm the token is stored |
 | `GET /items`, `GET /items/:id` | TV | Library rows and detail |
 | `GET /items/:id/play` | TV | Short JSON with the presigned R2 URL |
 | `PUT /items/:id/progress`, `GET /continue` | TV | Save and list resume points |
+| `GET /torrents`, `PUT /torrents/:hash`, `DELETE /torrents/:hash` | TV, Phone | Saved torrents and the place in each, shared by all paired devices |
+| `PUT /admin/items/:id/intro` | Admin | Mark or clear the intro for a season |
 
 ### Data
 
@@ -105,6 +107,8 @@ If the source does not support ranges, the fallback is one streamed put with a k
 | `jobs` | `id`, `source_url`, `item_id`, `bytes_done`, `bytes_total`, `status`, `error` |
 | `progress` | `device_id`, `item_id`, `position_s`, `updated_at` |
 | `devices` | `id`, `name`, `token_hash`, `created_at`, `revoked` |
+| `intros` | `show_key`, `season`, `start_s`, `end_s` |
+| `torrents` | `hash`, `name`, `magnet`, `size_bytes`, `file_index`, `file_name`, `position_s`, `duration_s`, `added_at`, `watched_at` |
 
 ### Security
 
@@ -204,7 +208,7 @@ Only the admin can approve a TV, so nobody types a password on the remote.
 2. TV shows the code in large type plus a QR that contains the code and the Worker URL.
 3. Admin app scans the QR (or the admin types the code) and calls `POST /admin/pair/claim` with the admin token and a device name.
 4. Worker creates a `devices` row and a random device token, and stores only its hash.
-5. TV, polling `GET /pair/poll` every 2 seconds, receives the token once, saves it in secure storage and opens Home.
+5. TV, polling `GET /pair/poll` every 2 seconds, receives the token, saves it in secure storage, confirms with `POST /pair/ack` (which deletes it from KV) and opens Home.
 6. Every later TV request carries that token. Admin can revoke it from the TVs screen.
 
 A code that expires or is used is deleted from KV. Since only the admin token can claim a code, guessing codes on the TV side gets nobody in.

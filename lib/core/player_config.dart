@@ -117,7 +117,11 @@ abstract class PlaybackEngine {
   Stream<String> get errorStream;
 
   bool get isPlaying;
-  bool get prefersWorkerStream;
+
+  /// `true` streams through the Worker via the parallel loopback proxy;
+  /// `false` lets the player read the R2 URL directly. Applies to the next
+  /// [open].
+  abstract bool prefersWorkerStream;
 
   Future<void> open(String url, {Duration? start, bool play = true});
   Future<void> seek(Duration position);
@@ -129,13 +133,34 @@ abstract class PlaybackEngine {
   Widget buildVideo({BoxFit fit = BoxFit.contain});
 }
 
-class MediaKitPlaybackEngine implements PlaybackEngine {
+typedef Chapter = ({String title, Duration start});
+
+/// What the real engine can do beyond plain playback. Kept apart from
+/// [PlaybackEngine] so simple engines need not support it.
+abstract interface class PlaybackTuning {
+  /// Emits true when the video has played to its end.
+  Stream<bool> get completedStream;
+
+  Future<void> setRate(double rate);
+
+  /// Positive shows subtitles later, negative earlier.
+  Future<void> setSubtitleDelay(Duration delay);
+
+  /// 1.0 is the normal subtitle size.
+  ValueNotifier<double> get subtitleScale;
+
+  /// Chapters of the open video; empty when it has none.
+  Future<List<Chapter>> readChapters();
+}
+
+class MediaKitPlaybackEngine implements PlaybackEngine, PlaybackTuning {
   MediaKitPlaybackEngine({
     this.enableDiskCache = false,
-    this.useParallelProxy = AppConfig.useParallelProxy,
+    bool useParallelProxy = AppConfig.useParallelProxy,
     this.proxyParallel = AppConfig.proxyParallel,
     this.workerHost,
-  }) : _player = createLowRamStreamingPlayer() {
+  })  : prefersWorkerStream = useParallelProxy,
+        _player = createLowRamStreamingPlayer() {
     _controller = VideoController(_player);
     _errorSub = _player.stream.error.listen((msg) {
       if (!_errorCtrl.isClosed) _errorCtrl.add(msg);
@@ -143,7 +168,8 @@ class MediaKitPlaybackEngine implements PlaybackEngine {
   }
 
   final bool enableDiskCache;
-  final bool useParallelProxy;
+  @override
+  bool prefersWorkerStream;
   final int proxyParallel;
   final String? workerHost;
   final Player _player;
@@ -154,6 +180,7 @@ class MediaKitPlaybackEngine implements PlaybackEngine {
   Future<void>? _configureFuture;
   bool _usedDiskCache = false;
   bool _disposed = false;
+  int _openSeq = 0;
 
   Future<void> _ensureConfigured() {
     return _configureFuture ??= _applyRuntimeProperties();
@@ -179,7 +206,7 @@ class MediaKitPlaybackEngine implements PlaybackEngine {
     _usedDiskCache = props['cache-on-disk'] == 'yes';
     debugPrint(
       '[PlayerConfig] diskCache=$_usedDiskCache '
-      'proxy=$useParallelProxy parallel=$proxyParallel',
+      'proxy=$prefersWorkerStream parallel=$proxyParallel',
     );
     for (final entry in props.entries) {
       if (_disposed) return;
@@ -215,14 +242,13 @@ class MediaKitPlaybackEngine implements PlaybackEngine {
   bool get isPlaying => _player.state.playing;
 
   @override
-  bool get prefersWorkerStream => useParallelProxy;
-
-  @override
   Future<void> open(String url, {Duration? start, bool play = true}) async {
+    final seq = ++_openSeq;
+    final useProxy = prefersWorkerStream;
     await _ensureConfigured();
-    if (_disposed) return;
+    if (_disposed || seq != _openSeq) return;
     var targetUrl = url;
-    if (useParallelProxy) {
+    if (useProxy) {
       final proxy = _proxy ??= R2ParallelProxy(
         parallel: proxyParallel,
         workerHost: workerHost,
@@ -233,7 +259,18 @@ class MediaKitPlaybackEngine implements PlaybackEngine {
         },
       );
       targetUrl = await proxy.registerSource(url);
-      if (_disposed) return;
+      // A newer open() (e.g. a source switch) wins over this one.
+      if (_disposed || seq != _openSeq) return;
+    }
+    final platform = _player.platform;
+    if (platform is NativePlayer) {
+      // A torrent's local stream answers only once peers send the data.
+      final local = !useProxy && Uri.tryParse(url)?.host == '127.0.0.1';
+      await platform.setProperty(
+        'network-timeout',
+        '${local ? 180 : AppConfig.playerNetworkTimeoutSeconds}',
+      );
+      if (_disposed || seq != _openSeq) return;
     }
     return _player.open(
       Media(
@@ -258,6 +295,44 @@ class MediaKitPlaybackEngine implements PlaybackEngine {
       _player.setSubtitleTrack(track);
 
   @override
+  Stream<bool> get completedStream => _player.stream.completed;
+
+  @override
+  final ValueNotifier<double> subtitleScale = ValueNotifier(1);
+
+  @override
+  Future<void> setRate(double rate) => _player.setRate(rate);
+
+  @override
+  Future<void> setSubtitleDelay(Duration delay) async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    await platform.setProperty('sub-delay', '${delay.inMilliseconds / 1000}');
+  }
+
+  @override
+  Future<List<Chapter>> readChapters() async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return const [];
+    final count =
+        int.tryParse(await platform.getProperty('chapter-list/count')) ?? 0;
+    return [
+      for (var i = 0; i < count && i < 200; i++)
+        (
+          title: await platform.getProperty('chapter-list/$i/title'),
+          start: Duration(
+            milliseconds: ((double.tryParse(
+                          await platform.getProperty('chapter-list/$i/time'),
+                        ) ??
+                        0) *
+                    1000)
+                .round(),
+          ),
+        ),
+    ];
+  }
+
+  @override
   Future<void> stop() => _player.stop();
 
   @override
@@ -268,6 +343,7 @@ class MediaKitPlaybackEngine implements PlaybackEngine {
     await _errorSub.cancel();
     await _errorCtrl.close();
     await _player.dispose();
+    subtitleScale.dispose();
     if (_usedDiskCache) {
       await _clearAndroidDiskCache();
     }
@@ -275,19 +351,26 @@ class MediaKitPlaybackEngine implements PlaybackEngine {
 
   @override
   Widget buildVideo({BoxFit fit = BoxFit.contain}) {
+    return ValueListenableBuilder<double>(
+      valueListenable: subtitleScale,
+      builder: (_, scale, _) => _video(fit, scale),
+    );
+  }
+
+  Widget _video(BoxFit fit, double scale) {
     return Video(
       controller: _controller,
       fit: fit,
       controls: NoVideoControls,
-      subtitleViewConfiguration: const SubtitleViewConfiguration(
+      subtitleViewConfiguration: SubtitleViewConfiguration(
         style: TextStyle(
           height: 1.3,
-          fontSize: 48.0,
+          fontSize: 48.0 * scale,
           letterSpacing: 0.2,
           wordSpacing: 0.0,
-          color: Color(0xffffffff),
+          color: const Color(0xffffffff),
           fontWeight: FontWeight.w600,
-          shadows: [
+          shadows: const [
             Shadow(
               color: Color(0xE6000000),
               blurRadius: 4,
@@ -311,7 +394,7 @@ class MediaKitPlaybackEngine implements PlaybackEngine {
           ],
         ),
         textAlign: TextAlign.center,
-        padding: EdgeInsets.fromLTRB(32.0, 0.0, 32.0, 36.0),
+        padding: const EdgeInsets.fromLTRB(32.0, 0.0, 32.0, 36.0),
       ),
     );
   }

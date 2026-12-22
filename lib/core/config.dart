@@ -113,6 +113,13 @@ abstract final class AppConfig {
   /// How often the TV pairing screen polls `GET /pair/poll`.
   static const Duration pairingPollInterval = Duration(seconds: 2);
 
+  /// Polling for one code slows down after [pairingFastPolls] tries, and codes
+  /// stop renewing themselves after [pairingAutoRenewals], so a TV left on the
+  /// pairing screen does not use up Cloudflare's free daily KV quota.
+  static const Duration pairingSlowPollInterval = Duration(seconds: 5);
+  static const int pairingFastPolls = 60;
+  static const int pairingAutoRenewals = 2;
+
   // ---------------------------------------------------------------------------
   // URL Helpers
   // ---------------------------------------------------------------------------

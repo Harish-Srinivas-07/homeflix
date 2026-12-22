@@ -274,13 +274,27 @@ test('Worker Phase 1 API end-to-end flow', async () => {
     deviceToken = approved.device_token;
     deviceId = approved.device_id;
 
-    // Second poll must fail since KV entry is consumed
-    const secondPoll = await worker.fetch(
-      new Request(`https://worker.test/pair/poll?poll_id=${pollId}`),
+    const poll = () =>
+      worker.fetch(
+        new Request(`https://worker.test/pair/poll?poll_id=${pollId}`),
+        env,
+        ctx,
+      );
+    // The first reply may be lost, so the same token is served again...
+    assert.equal((await (await poll()).json()).device_token, deviceToken);
+
+    // ...until the TV confirms that it stored it.
+    const ack = await worker.fetch(
+      new Request('https://worker.test/pair/ack', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ poll_id: pollId }),
+      }),
       env,
       ctx,
     );
-    assert.equal(secondPoll.status, 404);
+    assert.equal(ack.status, 200);
+    assert.equal((await poll()).status, 404);
   }
 
   // 4. Mock external fetch for check-link, multipart upload, and fallback upload
@@ -1531,4 +1545,149 @@ test('Worker hardening: SSRF protection, redirect re-validation, STREAM_SIGNING_
     ctx,
   );
   assert.equal(limited.status, 429);
+});
+
+test('Subtitles: upload, list, play with signed URL, reject bad files, and clean up R2', async () => {
+  const deviceToken = 'sub-device-token';
+  const env = {
+    MEDIA_BUCKET: createMockR2(),
+    DB: createMockD1(),
+    PAIR_KV: createMockKv(),
+    ADMIN_TOKEN: 'super-secret-admin-token',
+  };
+  const ctx = { waitUntil() {}, passThroughOnException() {} };
+  const hash = Buffer.from(
+    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(deviceToken)),
+  ).toString('hex');
+  await env.DB.prepare("INSERT INTO devices (id, name, token_hash) VALUES ('d1', 'TV', ?)")
+    .bind(hash)
+    .run();
+  await env.DB.prepare(
+    "INSERT INTO items (id, kind, title, r2_key, status) VALUES ('m1', 'movie', 'Demo', 'movies/m1.mp4', 'ready')",
+  ).run();
+  await env.MEDIA_BUCKET.put('movies/m1.mp4', new TextEncoder().encode('video'));
+
+  const call = (path, { method = 'GET', token = env.ADMIN_TOKEN, body } = {}) =>
+    worker.fetch(
+      new Request(`https://worker.test${path}`, {
+        method,
+        headers: { Authorization: `Bearer ${token}` },
+        body,
+      }),
+      env,
+      ctx,
+    );
+  const srt = '1\r\n00:00:01,000 --> 00:00:02,000\r\nவணக்கம்\r\n';
+
+  // Admin only, item must exist, and content must be a subtitle.
+  const upload = '/admin/items/m1/subtitles?label=Tamil&language=ta';
+  assert.equal((await call(upload, { method: 'POST', token: deviceToken, body: srt })).status, 403);
+  assert.equal(
+    (await call('/admin/items/nope/subtitles', { method: 'POST', body: srt })).status,
+    404,
+  );
+  assert.equal((await call(upload, { method: 'POST', body: '<html>no</html>' })).status, 400);
+  assert.equal(
+    (await call(upload, { method: 'POST', body: srt + 'x'.repeat(2 * 1024 * 1024) })).status,
+    413,
+  );
+  assert.equal(env.MEDIA_BUCKET.objects.size, 1);
+
+  const created = await call(upload, { method: 'POST', body: srt });
+  assert.equal(created.status, 201);
+  const { subtitle } = await created.json();
+  assert.equal(subtitle.label, 'Tamil');
+  assert.equal(subtitle.r2_key, undefined);
+  const vtt = await call('/admin/items/m1/subtitles', {
+    method: 'POST',
+    body: 'WEBVTT\n\n00:01.000 --> 00:02.000\nHi',
+  });
+  assert.equal(vtt.status, 201);
+  assert.equal((await (await call('/admin/items/m1/subtitles')).json()).subtitles.length, 2);
+
+  // The TV gets a signed URL that returns the file unchanged.
+  const play = await (await call('/items/m1/play', { token: deviceToken })).json();
+  assert.equal(play.subtitles.length, 2);
+  const mine = play.subtitles.find((s) => s.id === subtitle.id);
+  assert.equal(mine.language, 'ta');
+  const file = await worker.fetch(new Request(mine.url), env, ctx);
+  assert.equal(file.status, 200);
+  assert.equal(file.headers.get('content-type'), 'application/x-subrip');
+  assert.equal(await file.text(), srt);
+
+  assert.equal((await call(`/admin/subtitles/${subtitle.id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await call(`/admin/subtitles/${subtitle.id}`, { method: 'DELETE' })).status, 404);
+  assert.equal(env.MEDIA_BUCKET.objects.size, 2);
+
+  // Deleting the video removes its remaining subtitle too.
+  assert.equal((await call('/admin/items/m1', { method: 'DELETE' })).status, 200);
+  assert.equal(env.MEDIA_BUCKET.objects.size, 0);
+});
+
+test('saved torrents are shared by devices and intros by a season', async () => {
+  const env = createTestEnv();
+  const ctx = createCtx();
+  const token = 'device-token-for-torrents';
+  const hashBytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+  const tokenHash = Buffer.from(hashBytes).toString('hex');
+  const call = (path, { method = 'GET', auth = token, body } = {}) =>
+    worker.fetch(
+      new Request(`https://worker.test${path}`, {
+        method,
+        headers: { Authorization: `Bearer ${auth}`, 'Content-Type': 'application/json' },
+        body: body && JSON.stringify(body),
+      }),
+      env,
+      ctx,
+    );
+  await call('/items'); // Creates the schema.
+  await env.DB.prepare("INSERT INTO devices (id, name, token_hash) VALUES ('d1', 'TV', ?)")
+    .bind(tokenHash)
+    .run();
+
+  const hash = 'a'.repeat(40);
+  const path = `/torrents/${hash}`;
+  assert.equal((await call('/torrents', { auth: 'nope' })).status, 401);
+  assert.equal((await call(path, { method: 'PUT', body: { position_s: 5 } })).status, 400);
+  assert.equal(
+    (await call(path, { method: 'PUT', body: { name: 'x', magnet: 'http://x' } })).status,
+    400,
+  );
+  assert.equal((await call('/torrents/zz', { method: 'PUT', body: {} })).status, 404);
+  const magnet = `magnet:?xt=urn:btih:${hash}`;
+  assert.equal((await call(path, { method: 'PUT', body: { name: 'Film', magnet } })).status, 200);
+  await call(path, { method: 'PUT', body: { position_s: 90.7, duration_s: 600, watched: true } });
+  const { torrents } = await (await call('/torrents')).json();
+  assert.equal(torrents.length, 1);
+  assert.equal(torrents[0].name, 'Film');
+  assert.equal(torrents[0].magnet, magnet);
+  assert.equal(torrents[0].position_s, 90);
+  assert.ok(torrents[0].watched_at);
+  // Another file whose length is unknown, and a re-added torrent.
+  await call(path, { method: 'PUT', body: { duration_s: null, added_at: '2026-01-02T03:04:05.678Z' } });
+  await call(path, { method: 'PUT', body: { position_s: 1 } });
+  const [changed] = (await (await call('/torrents')).json()).torrents;
+  assert.equal(changed.duration_s, null);
+  assert.equal(changed.added_at, '2026-01-02 03:04:05');
+  assert.equal((await call(path, { method: 'DELETE' })).status, 200);
+  assert.equal((await (await call('/torrents')).json()).torrents.length, 0);
+
+  for (const [id, kind, season] of [['e1', 'episode', 1], ['e2', 'episode', 1], ['e3', 'episode', 2], ['m1', 'movie', null]]) {
+    await env.DB.prepare(
+      "INSERT INTO items (id, kind, title, series_title, season, r2_key, status) VALUES (?, ?, 'T', 'Show', ?, ?, 'ready')",
+    )
+      .bind(id, kind, season, `movies/${id}.mp4`)
+      .run();
+  }
+  const intro = (id, body, auth = env.ADMIN_TOKEN) =>
+    call(`/admin/items/${id}/intro`, { method: 'PUT', auth, body });
+  const played = async (id) => (await (await call(`/items/${id}/play`)).json()).intro;
+  assert.equal((await intro('e1', { start_s: 10, end_s: 70 }, token)).status, 403);
+  assert.equal((await intro('m1', { start_s: 10, end_s: 70 })).status, 400);
+  assert.equal((await intro('e1', { start_s: 70, end_s: 10 })).status, 400);
+  assert.equal((await intro('e1', { start_s: 10, end_s: 70 })).status, 200);
+  assert.deepEqual(await played('e2'), { start_s: 10, end_s: 70 });
+  assert.equal(await played('e3'), null);
+  assert.equal((await intro('e2', { start_s: null, end_s: null })).status, 200);
+  assert.equal(await played('e1'), null);
 });

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../core/library_view.dart';
 import '../core/models.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
@@ -26,6 +27,16 @@ class _TvDetailsScreenState extends ConsumerState<TvDetailsScreen> {
   late MediaItem _item = widget.initialItem;
   List<MediaItem> _episodes = const [];
   bool _loading = true;
+  int? _season;
+  final _seasonFocus = <int, FocusNode>{};
+
+  @override
+  void dispose() {
+    for (final node in _seasonFocus.values) {
+      node.dispose();
+    }
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -69,8 +80,30 @@ class _TvDetailsScreenState extends ConsumerState<TvDetailsScreen> {
   @override
   Widget build(BuildContext context) {
     final hasResume = _item.positionS > 0;
-    final runtimeMinutes =
-        _item.durationS != null ? (_item.durationS! / 60).round() : null;
+    final meta = [
+      if (_item.year != null) '${_item.year}',
+      ?runtimeLabel(_item),
+      if (_item.sizeBytes != null) formatBytes(_item.sizeBytes),
+    ].join('  ·  ');
+    final ratio = watchedRatio(_item);
+    final seasons = {for (final e in _episodes) e.season ?? 1}.toList()..sort();
+    final current = _season ?? _item.season ?? 1;
+    final season = seasons.contains(current)
+        ? current
+        : (seasons.isEmpty ? 1 : seasons.first);
+    final shown = seasons.length > 1
+        ? _episodes.where((e) => (e.season ?? 1) == season).toList()
+        : _episodes;
+    // Down from the buttons must reach the season row, not skip past it to a
+    // full-width episode that happens to sit in the button's beam.
+    bool toSeasons(TraversalDirection direction) {
+      if (direction != TraversalDirection.down || seasons.length < 2) {
+        return false;
+      }
+      final node = _seasonFocus[season];
+      node?.requestFocus();
+      return node != null;
+    }
 
     return Scaffold(
       backgroundColor: HomeflixColors.background,
@@ -110,8 +143,12 @@ class _TvDetailsScreenState extends ConsumerState<TvDetailsScreen> {
             ),
           ),
           TvSafeArea(
-            child: ListView(
-              children: [
+            child: SingleChildScrollView(
+              // Focus rings and scrolled rows may use the overscan margin.
+              clipBehavior: Clip.none,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                 Row(
                   children: [
                     TvActionButton(
@@ -123,13 +160,15 @@ class _TvDetailsScreenState extends ConsumerState<TvDetailsScreen> {
                     const HomeflixWordmark(fontSize: 20),
                   ],
                 ),
-                const SizedBox(height: 40),
+                const SizedBox(height: 24),
                 Text(
                   _item.displayTitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.headlineLarge,
                 ),
                 if (_item.episodeLabel != null) ...[
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 4),
                   Text(
                     _item.episodeLabel!,
                     style: const TextStyle(
@@ -139,90 +178,49 @@ class _TvDetailsScreenState extends ConsumerState<TvDetailsScreen> {
                     ),
                   ),
                 ],
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    const Text(
-                      'READY TO STREAM',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: HomeflixColors.matchGreen,
-                      ),
-                    ),
-                    if (_item.year != null)
-                      Text(
-                        '${_item.year}',
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: HomeflixColors.textSecondary,
-                        ),
-                      ),
-                    if (runtimeMinutes != null)
-                      Text(
-                        '$runtimeMinutes min',
-                        style: const TextStyle(
-                          fontSize: 14,
-                          color: HomeflixColors.textSecondary,
-                        ),
-                      ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        border: Border.all(color: HomeflixColors.textMuted),
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                      child: const Text(
-                        'HD',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: HomeflixColors.textSecondary,
-                        ),
-                      ),
-                    ),
-                    if (_item.sizeBytes != null)
-                      Text(
-                        formatBytes(_item.sizeBytes),
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: HomeflixColors.textMuted,
-                        ),
-                      ),
-                  ],
-                ),
-                if (_item.genres.isNotEmpty) ...[
+                if (meta.isNotEmpty) ...[
                   const SizedBox(height: 8),
-                  Text(
-                    _item.genres.join(' · '),
-                    style: const TextStyle(
-                      fontSize: 14,
-                      color: HomeflixColors.textSecondary,
-                    ),
-                  ),
+                  Text(meta, style: _secondary),
+                ],
+                if (_item.genres.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(_item.genres.join(' · '), style: _secondary),
                 ],
                 if (_item.overview != null && _item.overview!.isNotEmpty) ...[
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
                   ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 720),
+                    constraints: const BoxConstraints(maxWidth: 640),
                     child: Text(
                       _item.overview!,
+                      maxLines: 4,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 16,
-                        height: 1.5,
+                        fontSize: 15,
+                        height: 1.45,
                         color: HomeflixColors.textPrimary,
                       ),
                     ),
                   ),
                 ],
-                const SizedBox(height: 28),
+                if (ratio != null) ...[
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 240,
+                        child: LinearProgressIndicator(
+                          value: ratio,
+                          minHeight: 4,
+                          backgroundColor: HomeflixColors.emptyTrack,
+                          color: HomeflixColors.accent,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Text(timeLeftLabel(_item) ?? '', style: _secondary),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 20),
                 DpadRegion(
                   child: Wrap(
                     spacing: 14,
@@ -236,12 +234,14 @@ class _TvDetailsScreenState extends ConsumerState<TvDetailsScreen> {
                         primary: true,
                         autofocus: true,
                         entry: true,
+                        onDirection: toSeasons,
                         onSelect: () => _openPlayer(_item),
                       ),
                       if (hasResume)
                         TvActionButton(
                           label: 'Start over',
                           icon: LucideIcons.rotateCcw,
+                          onDirection: toSeasons,
                           onSelect: () =>
                               _openPlayer(_item, startPositionS: 0),
                         ),
@@ -251,15 +251,12 @@ class _TvDetailsScreenState extends ConsumerState<TvDetailsScreen> {
                 if (_loading)
                   const Padding(
                     padding: EdgeInsets.only(top: 32),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: CircularProgressIndicator(
-                        color: HomeflixColors.accent,
-                      ),
+                    child: CircularProgressIndicator(
+                      color: HomeflixColors.accent,
                     ),
                   )
                 else if (_episodes.isNotEmpty) ...[
-                  const SizedBox(height: 40),
+                  const SizedBox(height: 32),
                   const Text(
                     'Episodes',
                     style: TextStyle(
@@ -268,85 +265,156 @@ class _TvDetailsScreenState extends ConsumerState<TvDetailsScreen> {
                       color: HomeflixColors.textPrimary,
                     ),
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
+                  if (seasons.length > 1) ...[
+                    DpadRegion(
+                      child: Wrap(
+                        spacing: 12,
+                        runSpacing: 8,
+                        children: [
+                          for (final n in seasons)
+                            TvActionButton(
+                              key: ValueKey('season_$n'),
+                              focusNode: _seasonFocus.putIfAbsent(
+                                n,
+                                () => FocusNode(debugLabel: 'tv_season_$n'),
+                              ),
+                              label: 'Season $n',
+                              primary: n == season,
+                              entry: n == season,
+                              onSelect: () => setState(() => _season = n),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
                   DpadRegion(
                     child: Column(
-                      children: _episodes.map((ep) {
-                        final isCurrent = ep.id == _item.id;
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: DpadFocusable(
+                      children: [
+                        for (final ep in shown)
+                          _EpisodeRow(
+                            key: ValueKey(ep.id),
+                            episode: ep,
+                            current: ep.id == _item.id,
                             onSelect: () => _openPlayer(ep),
-                            effects: tvFocusEffects(radius: 6, scale: 1.02),
-                            child: Container(
-                              padding: const EdgeInsets.all(16),
-                              decoration: BoxDecoration(
-                                color: isCurrent
-                                    ? HomeflixColors.surfaceElevated
-                                    : HomeflixColors.surface,
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 44,
-                                    height: 44,
-                                    decoration: BoxDecoration(
-                                      color: HomeflixColors.background,
-                                      borderRadius: BorderRadius.circular(4),
-                                    ),
-                                    child: const Icon(
-                                      LucideIcons.play,
-                                      size: 20,
-                                      color: HomeflixColors.textPrimary,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 16),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          ep.episodeLabel ?? ep.title,
-                                          style: const TextStyle(
-                                            fontSize: 16,
-                                            fontWeight: FontWeight.w600,
-                                            color: HomeflixColors.textPrimary,
-                                          ),
-                                        ),
-                                        if (ep.overview != null &&
-                                            ep.overview!.isNotEmpty)
-                                          Padding(
-                                            padding:
-                                                const EdgeInsets.only(top: 4),
-                                            child: Text(
-                                              ep.overview!,
-                                              maxLines: 2,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontSize: 13,
-                                                color:
-                                                    HomeflixColors.textSecondary,
-                                              ),
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
                           ),
-                        );
-                      }).toList(),
+                      ],
                     ),
                   ),
                 ],
               ],
+              ),
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+const _secondary = TextStyle(
+  fontSize: 14,
+  color: HomeflixColors.textSecondary,
+);
+
+class _EpisodeRow extends StatelessWidget {
+  const _EpisodeRow({
+    super.key,
+    required this.episode,
+    required this.current,
+    required this.onSelect,
+  });
+
+  final MediaItem episode;
+  final bool current;
+  final VoidCallback onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final runtime = runtimeLabel(episode);
+    final overview = episode.overview;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: DpadFocusable(
+        onSelect: onSelect,
+        effects: tvFocusEffects(radius: 6, scale: 1.02),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: current
+                ? HomeflixColors.surfaceElevated
+                : HomeflixColors.surface,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 3,
+                height: 40,
+                color: current ? HomeflixColors.accent : Colors.transparent,
+              ),
+              SizedBox(
+                width: 48,
+                child: Text(
+                  '${episode.episode ?? '–'}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: HomeflixColors.textSecondary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      episode.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: HomeflixColors.textPrimary,
+                      ),
+                    ),
+                    if (overview != null && overview.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          overview,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: HomeflixColors.textSecondary,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (current) ...[
+                const SizedBox(width: 12),
+                const Text(
+                  'Current episode',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: HomeflixColors.textPrimary,
+                  ),
+                ),
+              ],
+              if (runtime != null) ...[
+                const SizedBox(width: 12),
+                Text(runtime, style: _secondary),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

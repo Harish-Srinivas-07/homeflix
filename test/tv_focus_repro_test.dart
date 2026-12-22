@@ -72,7 +72,7 @@ class _FakeEngine implements PlaybackEngine {
   @override
   bool get isPlaying => true;
   @override
-  bool get prefersWorkerStream => false;
+  bool prefersWorkerStream = false;
 
   void emitTracks(Tracks t, Track sel) {
     _tracks.add(t);

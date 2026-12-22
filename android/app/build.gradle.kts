@@ -78,6 +78,12 @@ flutter {
     source = "../.."
 }
 
+val libtorrent4j = "2.1.0-39"
+
 dependencies {
+    // Torrent streaming (TorrentStreamer.kt)
+    implementation("org.libtorrent4j:libtorrent4j:$libtorrent4j")
+    implementation("org.libtorrent4j:libtorrent4j-android-arm64:$libtorrent4j")
+    implementation("org.libtorrent4j:libtorrent4j-android-arm:$libtorrent4j")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

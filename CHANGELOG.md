@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.12
+- **Torrents:** New Torrents screen on Phone and TV. Paste a magnet link, open a `.torrent` file, or share one to the app; on TV, scan the QR code with your phone to send one and it starts playing. Watched torrents and your place in them are saved through your Worker, so the same list shows on TV and Phone. Videos stream while they download and the data is deleted when you leave.
+- **Next Episode & Skip Intro:** The next episode starts by itself, with a countdown you can cancel. **Skip intro** shows for videos with intro chapters, or for a whole season after you mark the intro once in Playback settings.
+- **Playback Settings:** Speed from 0.5x to 2x, subtitle size, and subtitle timing.
+- **Seek Previews:** Small pictures of the video while seeking.
+- **Voice Search:** On devices with a speech service.
+- **Picture-in-Picture:** On phones, leave the app and keep watching.
+- **New Look:** Netflix-style Home and Details on Phone and TV, an A-Z on-screen keyboard for TV search, and a switch at the top of the player between direct R2 and `8 x Workers` streaming.
+- **Subtitles:** Add `.srt` files to your videos.
+- **Updater Fix:** On TV, an update now installs after you allow installs, instead of downloading again every time.
+- **Pairing Fixes:** Safer TV activation: a token is only removed from the Worker after the TV has stored it.
+- **Worker:** Redeploy your Worker for shared torrents and marked intros. New tables are created automatically.
+
 ## 1.0.11
 - **Mobile:** Enabled the `8 x 4 MiB` parallel Worker `/stream` proxy by default for Phone builds as well as TV (overridable via `--dart-define=USE_PARALLEL_PROXY=false`).
 - **CI:** Added `paths-ignore` for worker/docs/README, concurrency group, 45-minute timeout, `env: DEFINES` hardening, and `vars.WORKER_BASE_URL` support.

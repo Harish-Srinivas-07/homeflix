@@ -46,6 +46,39 @@ class SecureStorageService {
   static const _keyTvWorkerUrl = 'homeflix_tv_worker_url';
   static const _keyTvDeviceToken = 'homeflix_tv_device_token';
   static const _keyTvDeviceId = 'homeflix_tv_device_id';
+  static const _keyPreferWorkerStream = 'homeflix_prefer_worker_stream';
+
+  /// Last stream source picked in the player: `true` = Worker `/stream`,
+  /// `false` = R2 direct, `null` = never picked (use the build default).
+  Future<bool?> readPreferWorkerStream() async {
+    try {
+      final raw = await _storage.read(key: _keyPreferWorkerStream);
+      return raw == null ? null : raw == 'true';
+    } catch (_) {
+      return null; // A lost preference must never block playback.
+    }
+  }
+
+  Future<void> savePreferWorkerStream(bool value) async {
+    try {
+      await _storage.write(key: _keyPreferWorkerStream, value: '$value');
+    } catch (_) {}
+  }
+
+  /// Small settings and lists; a lost one must never block the app.
+  Future<String?> readSetting(String name) async {
+    try {
+      return await _storage.read(key: 'homeflix_$name');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveSetting(String name, String value) async {
+    try {
+      await _storage.write(key: 'homeflix_$name', value: value);
+    } catch (_) {}
+  }
 
   Future<AdminCredentials> readAdminCredentials() async {
     final storedUrl = await _storage.read(key: _keyAdminWorkerUrl);

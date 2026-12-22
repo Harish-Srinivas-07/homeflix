@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 
 import 'models.dart';
+import 'subtitle_file.dart';
 
 class HomeflixApiException implements Exception {
   const HomeflixApiException({
@@ -15,14 +16,17 @@ class HomeflixApiException implements Exception {
   final int? statusCode;
   final String? code;
 
-  bool get isUnauthorized => statusCode == 401 || statusCode == 403;
+  /// True only when the Worker itself says this device was revoked. Other
+  /// 401/403 replies (a firewall, a proxy) must not sign the device out.
+  bool get isDeviceRevoked =>
+      statusCode == 401 && code == 'device_unauthorized';
 
   @override
   String toString() =>
       'HomeflixApiException(statusCode: $statusCode, code: $code, message: $message)';
 }
 
-class HomeflixApiClient {
+class HomeflixApiClient implements PlaybackSource {
   HomeflixApiClient({
     required String baseUrl,
     Dio? dio,
@@ -59,7 +63,11 @@ class HomeflixApiClient {
 
   Never _rethrow(DioException err) {
     final data = err.response?.data;
-    String msg = err.message ?? 'Network request failed';
+    final status = err.response?.statusCode;
+    // Dio's own messages are paragraphs of developer text.
+    String msg = status != null
+        ? 'Your server replied with an error (HTTP $status).'
+        : 'Could not reach your server. Check the internet connection.';
     String? code;
     if (data is Map<String, dynamic>) {
       if (data['error'] is String) msg = data['error'] as String;
@@ -67,7 +75,7 @@ class HomeflixApiClient {
     }
     throw HomeflixApiException(
       message: msg,
-      statusCode: err.response?.statusCode,
+      statusCode: status,
       code: code,
     );
   }
@@ -98,6 +106,11 @@ class HomeflixApiClient {
     final data = await _requestJson(() => _dio.post<dynamic>('/pair/start'));
     return PairingStartResponse.fromJson(data);
   }
+
+  /// Confirms that the token from [pollPairing] is stored on this TV.
+  Future<void> ackPairing(String pollId) => _requestJson(
+        () => _dio.post<dynamic>('/pair/ack', data: {'poll_id': pollId}),
+      );
 
   Future<PairingPollResponse> pollPairing(String pollId) async {
     final data = await _requestJson(
@@ -142,6 +155,7 @@ class HomeflixApiClient {
     return ItemDetailResponse.fromJson(data);
   }
 
+  @override
   Future<PlaybackSession> getPlaybackSession(
     String itemId, {
     bool preferWorkerStream = false,
@@ -157,6 +171,7 @@ class HomeflixApiClient {
     return PlaybackSession.fromJson(data);
   }
 
+  @override
   Future<void> saveProgress(String itemId, int positionS) async {
     await _requestJson(
       () => _dio.put<dynamic>(
@@ -166,6 +181,35 @@ class HomeflixApiClient {
       ),
     );
   }
+
+  // ---------------------------------------------------------------------------
+  // Saved torrents (shared by every paired TV and phone)
+  // ---------------------------------------------------------------------------
+  Future<List<Map<String, dynamic>>> getTorrents() async {
+    final data = await _requestJson(
+      () => _dio.get<dynamic>('/torrents', options: _deviceOptions()),
+    );
+    final raw = data['torrents'];
+    return raw is List ? raw.whereType<Map<String, dynamic>>().toList() : [];
+  }
+
+  /// Creates or updates a torrent. Only the keys in [fields] change; `magnet`
+  /// and `name` are required the first time.
+  Future<void> putTorrent(String hash, Map<String, dynamic> fields) =>
+      _requestJson(
+        () => _dio.put<dynamic>(
+          '/torrents/$hash',
+          data: fields,
+          options: _deviceOptions(),
+        ),
+      );
+
+  Future<void> deleteTorrent(String hash) => _requestJson(
+        () => _dio.delete<dynamic>(
+          '/torrents/$hash',
+          options: _deviceOptions(),
+        ),
+      );
 
   Future<List<MediaItem>> getContinueWatching() async {
     final data = await _requestJson(
@@ -273,6 +317,70 @@ class HomeflixApiClient {
         options: _adminOptions(),
       ),
     );
+  }
+
+  /// Marks the intro for every episode of [itemId]'s season; null clears it.
+  Future<void> setIntro(String itemId, IntroTimes? intro) => _requestJson(
+        () => _dio.put<dynamic>(
+          '/admin/items/$itemId/intro',
+          data: {
+            'start_s': intro?.start.inSeconds,
+            'end_s': intro?.end.inSeconds,
+          },
+          options: _adminOptions(),
+        ),
+      );
+
+  Future<List<ExternalSubtitle>> getSubtitles(String itemId) async {
+    final data = await _subtitleCall(
+      () => _dio.get<dynamic>(
+        '/admin/items/$itemId/subtitles',
+        options: _adminOptions(),
+      ),
+    );
+    final raw = data['subtitles'];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(ExternalSubtitle.fromJson)
+        .toList();
+  }
+
+  Future<void> uploadSubtitle(String itemId, ExternalSubtitle sub) async {
+    await _subtitleCall(
+      () => _dio.post<dynamic>(
+        '/admin/items/$itemId/subtitles',
+        queryParameters: {
+          'label': sub.label,
+          'language': ?sub.language,
+        },
+        data: sub.text,
+        options: _adminOptions('text/plain; charset=utf-8'),
+      ),
+    );
+  }
+
+  Future<void> deleteSubtitle(String subtitleId) async {
+    await _subtitleCall(
+      () => _dio.delete<dynamic>(
+        '/admin/subtitles/$subtitleId',
+        options: _adminOptions(),
+      ),
+    );
+  }
+
+  /// A Worker deployed before subtitle support has no such route.
+  Future<Map<String, dynamic>> _subtitleCall(
+    Future<Response<dynamic>> Function() call,
+  ) async {
+    try {
+      return await _requestJson(call);
+    } on HomeflixApiException catch (e) {
+      if (e.message != 'Route not found') rethrow;
+      throw const FormatException(
+        'Your Worker needs an update before it can save subtitles.',
+      );
+    }
   }
 
   Future<UploadJob> startUpload({
