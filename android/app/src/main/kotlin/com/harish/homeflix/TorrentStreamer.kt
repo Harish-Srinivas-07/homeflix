@@ -377,7 +377,9 @@ class TorrentStreamer(
         val tail = tailStart(current)
         val behind = current.anchor - pieces(behindBytes, current.pieceLength)
         // Do not free pieces another open HTTP connection is still reading.
-        val minReader = current.readers.values.filter { it in head until tail }.minOrNull()
+        val oldest = behind - pieces(behindBytes, current.pieceLength)
+        val minReader = current.readers.values
+            .filter { it in maxOf(head, oldest) until tail }.minOrNull()
         val end = if (minReader != null) minOf(behind, minReader) else behind
         val file = current.file
         var piece = current.punched.nextClearBit(head)

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.14
+- **Torrent Window Fix:** Avoid freeing pieces another open HTTP connection is still reading, bounded so a stale reader cannot keep the whole file pinned on disk.
+- **Hole-Punch Hardening:** Added explicit `<linux/falloc.h>` include and bounds checks in `holepunch.c`.
+- **Player Disk Cache:** Restore mpv disk-cache settings if the same player instance switches back from a local torrent stream to a regular video, and align the local torrent URL check with the proxy check.
+
 ## 1.0.13
 - **Torrents use far less space:** Only about 400 MB around where you are watching is kept on the device, instead of the whole video (falling back to the whole file if the disk cannot free watched parts), and nothing is uploaded to others. Going far back downloads that part again.
 - **Torrent Space & Cleanup:** Space checks now use the window size instead of the full file size, the player's disk cache is turned off for local torrent streams to avoid a second copy on disk, and leftover torrent files are cleared on startup.
