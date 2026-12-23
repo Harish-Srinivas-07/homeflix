@@ -2,12 +2,14 @@
 
 #include <fcntl.h>
 #include <jni.h>
+#include <linux/falloc.h>
 #include <stdlib.h>
 #include <unistd.h>
 
 JNIEXPORT jboolean JNICALL
 Java_com_harish_homeflix_HolePunch_nativePunch(
     JNIEnv *env, jobject self, jbyteArray path, jlong offset, jlong length) {
+    if (offset < 0 || length <= 0) return JNI_FALSE;
     jsize size = (*env)->GetArrayLength(env, path);
     char *name = calloc((size_t)size + 1, 1);
     if (name == NULL) return JNI_FALSE;

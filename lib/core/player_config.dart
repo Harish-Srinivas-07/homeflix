@@ -184,7 +184,8 @@ class MediaKitPlaybackEngine implements PlaybackEngine, PlaybackTuning {
   late final StreamSubscription<String> _errorSub;
   R2ParallelProxy? _proxy;
   Future<void>? _configureFuture;
-  bool _usedDiskCache = false;
+  Map<String, String>? _diskCacheRestore;
+  bool _diskCacheActive = false;
   bool _disposed = false;
   int _openSeq = 0;
 
@@ -209,9 +210,16 @@ class MediaKitPlaybackEngine implements PlaybackEngine, PlaybackTuning {
       diskCacheDir: cacheDir,
       usableDiskBytes: usableBytes,
     );
-    _usedDiskCache = props['cache-on-disk'] == 'yes';
+    final usedDiskCache = props['cache-on-disk'] == 'yes';
+    _diskCacheActive = usedDiskCache;
+    _diskCacheRestore = usedDiskCache
+        ? {
+            for (final key in _diskCacheProperties)
+              if (props[key] case final String value) key: value,
+          }
+        : null;
     debugPrint(
-      '[PlayerConfig] diskCache=$_usedDiskCache '
+      '[PlayerConfig] diskCache=$usedDiskCache '
       'proxy=$prefersWorkerStream parallel=$proxyParallel',
     );
     for (final entry in props.entries) {
@@ -278,14 +286,19 @@ class MediaKitPlaybackEngine implements PlaybackEngine, PlaybackTuning {
       );
       if (_disposed || seq != _openSeq) return;
       // A torrent keeps its own data on disk; a second copy would fill it.
-      if (_usedDiskCache) {
-        final torrent = Uri.tryParse(url)?.host == '127.0.0.1';
-        for (final entry in buildMpvStreamingProperties().entries) {
-          if (torrent && _diskCacheProperties.contains(entry.key)) {
-            await platform.setProperty(entry.key, entry.value);
+      final restore = _diskCacheRestore;
+      if (restore != null) {
+        final wantDiskCache = !local;
+        if (wantDiskCache != _diskCacheActive) {
+          final next = wantDiskCache ? restore : buildMpvStreamingProperties();
+          for (final key in _diskCacheProperties) {
+            if (next[key] case final String value) {
+              await platform.setProperty(key, value);
+            }
           }
+          _diskCacheActive = wantDiskCache;
+          if (_disposed || seq != _openSeq) return;
         }
-        if (_disposed || seq != _openSeq) return;
       }
     }
     return _player.open(
@@ -360,7 +373,7 @@ class MediaKitPlaybackEngine implements PlaybackEngine, PlaybackTuning {
     await _errorCtrl.close();
     await _player.dispose();
     subtitleScale.dispose();
-    if (_usedDiskCache) {
+    if (_diskCacheRestore != null) {
       await _clearAndroidDiskCache();
     }
   }
