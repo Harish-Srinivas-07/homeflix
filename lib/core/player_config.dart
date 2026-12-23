@@ -153,6 +153,12 @@ abstract interface class PlaybackTuning {
   Future<List<Chapter>> readChapters();
 }
 
+const _diskCacheProperties = {
+  'cache-on-disk',
+  'demuxer-readahead-secs',
+  'cache-secs',
+};
+
 class MediaKitPlaybackEngine implements PlaybackEngine, PlaybackTuning {
   MediaKitPlaybackEngine({
     this.enableDiskCache = false,
@@ -271,6 +277,16 @@ class MediaKitPlaybackEngine implements PlaybackEngine, PlaybackTuning {
         '${local ? 180 : AppConfig.playerNetworkTimeoutSeconds}',
       );
       if (_disposed || seq != _openSeq) return;
+      // A torrent keeps its own data on disk; a second copy would fill it.
+      if (_usedDiskCache) {
+        final torrent = Uri.tryParse(url)?.host == '127.0.0.1';
+        for (final entry in buildMpvStreamingProperties().entries) {
+          if (torrent && _diskCacheProperties.contains(entry.key)) {
+            await platform.setProperty(entry.key, entry.value);
+          }
+        }
+        if (_disposed || seq != _openSeq) return;
+      }
     }
     return _player.open(
       Media(

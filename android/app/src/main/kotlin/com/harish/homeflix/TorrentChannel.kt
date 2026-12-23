@@ -10,9 +10,11 @@ import java.util.concurrent.Executors
 class TorrentChannel(private val activity: Activity, messenger: BinaryMessenger) {
     private val worker = Executors.newSingleThreadExecutor()
     private val root = File(activity.cacheDir, "torrents")
-    private val streamer = TorrentStreamer(root)
+    private val streamer = TorrentStreamer(root, punch = HolePunch::punch)
 
     init {
+        // Left over if the app was killed while playing.
+        worker.execute { runCatching { streamer.clear() } }
         MethodChannel(messenger, "com.harish.homeflix/torrent").setMethodCallHandler { call, result ->
             when (call.method) {
                 "open" -> run(result) {
@@ -40,7 +42,7 @@ class TorrentChannel(private val activity: Activity, messenger: BinaryMessenger)
             "error" to now.error,
             "usableBytes" to root.usableSpace,
             "files" to now.files.map {
-                mapOf("index" to it.index, "name" to it.name, "size" to it.size)
+                mapOf("index" to it.index, "name" to it.name, "size" to it.size, "needed" to it.needed)
             },
         )
     }

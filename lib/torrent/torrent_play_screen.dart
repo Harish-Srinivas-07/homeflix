@@ -143,9 +143,8 @@ class TorrentTvRow extends StatelessWidget {
 }
 
 const torrentNotice =
-    'Other people sharing this torrent can see your IP address, and your '
-    'device uploads while you watch. Use torrents only for videos you have '
-    'the right to watch.';
+    'Other people sharing this torrent can see your IP address. '
+    'Use torrents only for videos you have the right to watch.';
 
 /// Connects to a torrent, lets the user pick a file, and plays it.
 class TorrentPlayScreen extends ConsumerStatefulWidget {

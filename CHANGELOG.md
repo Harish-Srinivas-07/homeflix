@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.13
+- **Torrents use far less space:** Only about 400 MB around where you are watching is kept on the device, instead of the whole video (falling back to the whole file if the disk cannot free watched parts), and nothing is uploaded to others. Going far back downloads that part again.
+- **Torrent Space & Cleanup:** Space checks now use the window size instead of the full file size, the player's disk cache is turned off for local torrent streams to avoid a second copy on disk, and leftover torrent files are cleared on startup.
+- **Build:** Building the app now compiles a small native C library (`holepunch`, 16 KB page-aligned for Android 15), which needs the Android NDK and CMake 3.22.1.
+
 ## 1.0.12
 - **Torrents:** New Torrents screen on Phone and TV. Paste a magnet link, open a `.torrent` file, or share one to the app; on TV, scan the QR code with your phone to send one and it starts playing. Watched torrents and your place in them are saved through your Worker, so the same list shows on TV and Phone. Videos stream while they download and the data is deleted when you leave.
 - **Next Episode & Skip Intro:** The next episode starts by itself, with a countdown you can cancel. **Skip intro** shows for videos with intro chapters, or for a whole season after you mark the intro once in Playback settings.

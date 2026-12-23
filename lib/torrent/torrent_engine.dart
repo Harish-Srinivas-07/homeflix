@@ -70,12 +70,17 @@ int compareNatural(String a, String b) {
   return x.length.compareTo(y.length);
 }
 
-/// Throws when [size] does not leave 500 MB free.
-void checkTorrentSpace(int size, int usableBytes) {
+/// Throws when playing does not leave 500 MB free. [needed] is the space it
+/// takes when only part of the [size] is kept on the device.
+void checkTorrentSpace(int size, int usableBytes, {int? needed}) {
   const reserve = 500 * 1024 * 1024;
-  if (size <= usableBytes - reserve) return;
+  final space = needed ?? size;
+  if (space <= usableBytes - reserve) return;
+  final what = space < size
+      ? 'Playing this video takes ${formatBytes(space)}'
+      : 'This video is ${formatBytes(size)}';
   throw TorrentException(
-    'This video is ${formatBytes(size)}, but this device has only '
+    '$what, but this device has only '
     '${formatBytes(usableBytes)} free and needs 500 MB to spare.',
   );
 }
@@ -87,6 +92,7 @@ class NativeTorrentEngine implements TorrentEngine {
   final _status = ValueNotifier(const TorrentStatus());
   var _files = const <TorrentVideo>[];
   var _usableBytes = 0;
+  var _needed = const <int, int>{};
   Timer? _poll;
   var _polling = false;
   var _open = false;
@@ -114,6 +120,7 @@ class NativeTorrentEngine implements TorrentEngine {
     _polling = false;
     _files = const [];
     _usableBytes = 0;
+    _needed = const {};
     _status.value = const TorrentStatus();
   }
 
@@ -147,6 +154,16 @@ class NativeTorrentEngine implements TorrentEngine {
                 })
               (index: index, name: name, size: size),
       ];
+      _needed = {
+        if (raw['files'] case final List<Object?> files)
+          for (final file in files)
+            if (file
+                case {
+                  'index': final int index,
+                  'needed': final int needed,
+                })
+              index: needed,
+      };
       _status.value = TorrentStatus(
         peers: (raw['peers'] as num?)?.toInt() ?? 0,
         bytesPerSecond: (raw['rate'] as num?)?.toInt() ?? 0,
@@ -176,7 +193,7 @@ class NativeTorrentEngine implements TorrentEngine {
   Future<String> startStream(int fileIndex) async {
     final file = _files.where((f) => f.index == fileIndex).firstOrNull;
     if (file == null) throw const TorrentException('The torrent was closed.');
-    checkTorrentSpace(file.size, _usableBytes);
+    checkTorrentSpace(file.size, _usableBytes, needed: _needed[fileIndex]);
     final url = await _invoke<String>('stream', {'index': fileIndex});
     if (url == null) {
       throw const TorrentException('Could not open this torrent.');

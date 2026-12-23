@@ -263,6 +263,12 @@ void main() {
         ),
       ),
     );
+    // Only a window of the file is kept.
+    checkTorrentSpace(2 * gb, gb, needed: gb ~/ 4);
+    expect(
+      () => checkTorrentSpace(2 * gb, gb ~/ 2, needed: gb ~/ 4),
+      throwsA(isA<TorrentException>()),
+    );
   });
 
   group('saved torrents', () {
